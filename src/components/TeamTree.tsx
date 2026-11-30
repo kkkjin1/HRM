@@ -2,13 +2,9 @@
 
 // 팀 나무. 팀 전체에 한 그루뿐이고, 하루에 한 번 누구든 물을 주면 자란다 — 개인 성과가 아니라
 // "다 같이 매일 조금씩" 쌓이는 걸 보여주는 게 목적이라 개인별 진행률이 아니라 팀 전체 누적으로만 큰다.
-// 거목(최고 단계) 도달 이후에는 "팀원 수 × 주5일" 물주기마다 계절 이벤트가 하나씩 쌓인다 —
-// 팀이 클수록 다음 이벤트까지 더 많이 줘야 하니, 인원 변화에 따라 자연스럽게 페이스가 맞춰진다.
-// 큰 아이콘 자리는 나무 고정이 아니라 "지금까지 달성한 것 중 가장 최근 것"을 보여준다 — 성장 단계든 계절
-// 이벤트든, 새로 하나가 열리면 그게 대표로 올라온다.
-// 아래는 끝없이 늘어나는 배지 줄이 아니라 고정 크기 두 덩어리다: 성장 단계 6칸 길 + 계절 도감 24칸(4계절×6).
-// 도감은 중복이 없다 — 이벤트는 그 계절에서 아직 못 모은 것만 고르고, 계절이 다 차면 다음 계절의 빈칸을 채운다.
-// 24칸을 다 모은 뒤의 이벤트는 같은 칸의 ×N 횟수로만 올라간다.
+// 거목(최고 단계) 이후에는 주간 이벤트(lib/weeklyEvents.ts): 매주 이벤트 하나, 월~목 물주기 합이 목표(영업일 × 인원 × 80%)를 넘으면
+// 그 주 금~일에 상단 메뉴줄이 화려해지고(SeasonTheme), 올해 달력에 그 주 도장이 찍힌다. 월~목은 진행률만큼 조금씩 물든다.
+// (2026-11-30 계절 도감 24칸 → 주간 이벤트로 전환. DB는 그대로 — 물주기 기록만으로 계산)
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
@@ -18,10 +14,10 @@ import { useCurrentMember } from '@/lib/useCurrentMember'
 import { displayNameFull } from '@/lib/members'
 import ClickableAvatar from '@/components/ClickableAvatar'
 import { publishSeasonTheme, setSeasonThemeOff, useSeasonThemeOff } from '@/lib/seasonTheme'
+import { baseHolidays, eventOfWeek, weekCount, weekStatus, weekTarget, weeksOfYear, type WeekStatus } from '@/lib/weeklyEvents'
 
 type Stage = { min: number; emoji: string; label: string }
 type WaterRow = { member_id: string; watered_date: string }
-type Badge = { emoji: string; label: string; date?: string }
 
 const STAGES: Stage[] = [
   { min: 0, emoji: '🌰', label: '씨앗' },
@@ -32,7 +28,6 @@ const STAGES: Stage[] = [
   { min: 100, emoji: '🌲', label: '거목' },
 ]
 const MAX_STAGE_THRESHOLD = STAGES[STAGES.length - 1].min
-const BUSINESS_DAYS_PER_WEEK = 5
 const RANK_ICONS = ['🥇', '🥈', '🥉', '🎖️', '🌟']
 
 function stageOf(total: number) {
@@ -41,99 +36,50 @@ function stageOf(total: number) {
   return idx
 }
 
-// 계절별 이벤트 이모지 풀 — 매번 같은 하나가 아니라 시즌 안에서도 여러 개가 돌아가며 나오게.
-// inSeasonOnly: 그 계절 날짜에 열린 이벤트로만 얻는 제철 아이템(다른 계절이 넘쳐 들어올 땐 안 뽑힘).
-const SEASON_POOLS: { emoji: string; label: string; inSeasonOnly?: boolean }[][] = [
-  [ // 봄 (3-5월)
-    { emoji: '🌸', label: '벚꽃' },
-    { emoji: '🌷', label: '튤립' },
-    { emoji: '🌼', label: '들꽃' },
-    { emoji: '🦋', label: '나비' },
-    { emoji: '🐝', label: '꿀벌' },
-    { emoji: '🍀', label: '네잎클로버' },
-  ],
-  [ // 여름 (6-8월)
-    { emoji: '🌻', label: '해바라기' },
-    { emoji: '🍉', label: '수박' },
-    { emoji: '🌊', label: '파도' },
-    { emoji: '☀️', label: '뙤약볕' },
-    { emoji: '🍦', label: '아이스크림' },
-    { emoji: '🦩', label: '플라밍고' },
-  ],
-  [ // 가을 (9-11월)
-    { emoji: '🍁', label: '단풍' },
-    { emoji: '🍂', label: '낙엽' },
-    { emoji: '🎃', label: '호박' },
-    { emoji: '🍠', label: '군고구마' },
-    { emoji: '🍄', label: '버섯' },
-    { emoji: '🧣', label: '가을바람' },
-  ],
-  [ // 겨울 (12-2월)
-    { emoji: '❄️', label: '눈꽃' },
-    { emoji: '⛄', label: '눈사람' },
-    { emoji: '🎄', label: '트리', inSeasonOnly: true },
-    { emoji: '🔥', label: '모닥불' },
-    { emoji: '🍊', label: '귤' },
-    { emoji: '🌙', label: '겨울밤' },
-  ],
-]
-
-function hashCode(str: string): number {
-  let h = 0
-  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0
-  return Math.abs(h)
+// 올해 달력 — 목요일이 올해에 드는 주(52~53칸). 성공한 주는 그 주 아이콘 도장, 이번 주는 테두리, 지난 실패 주는 흐린 점.
+function YearCalendar({ year, thisMonday, isWin }: { year: number; thisMonday: string; isWin: (monday: string) => boolean }) {
+  const [open, setOpen] = useState(false)
+  const themeOff = useSeasonThemeOff()
+  const weeks = weeksOfYear(year)
+  const wins = weeks.filter(m => m < thisMonday && isWin(m)).length + (isWin(thisMonday) ? 1 : 0)
+  return (
+    <div className="mt-2.5">
+      <button onClick={() => setOpen(o => !o)} className="w-full flex items-center justify-between text-[11px] text-[#9C9C96] hover:text-[#5B54C4]">
+        <span className="flex items-center gap-1.5">
+          <span>📅 {year} 달력</span>
+          <span className="font-semibold text-[#4A4A46]">{wins}/{weeks.length}</span>
+        </span>
+        <span>{open ? '접기 ▴' : '펼치기 ▾'}</span>
+      </button>
+      {open && (
+        <>
+          <div className="mt-2 grid grid-cols-13 gap-[3px]" style={{ gridTemplateColumns: 'repeat(13, minmax(0, 1fr))' }}>
+            {weeks.map(m => {
+              const ev = eventOfWeek(m)
+              const past = m < thisMonday
+              const now = m === thisMonday
+              const win = (past || now) && isWin(m)
+              return (
+                <div key={m} title={`${Number(m.slice(5, 7))}/${Number(m.slice(8, 10))} 주 · ${ev.title}${win ? ' ✓' : ''}`}
+                  className={`flex aspect-square items-center justify-center rounded-md text-[12px] leading-none ${
+                    win ? 'bg-[#EEF1FE]' : now ? 'bg-white' : 'bg-[#F7F7F5]'
+                  } ${now ? 'ring-2 ring-[#5B54C4]' : ''}`}>
+                  {win ? ev.emoji : past ? <span className="h-1 w-1 rounded-full bg-[#D6D5D0]" /> : ev.special ? <span className="opacity-25 grayscale">{ev.emoji}</span> : ''}
+                </div>
+              )
+            })}
+          </div>
+          <div className="mt-1.5 flex justify-end">
+            <button onClick={() => setSeasonThemeOff(!themeOff)} className="text-[10.5px] text-[#B0B0AA] underline underline-offset-2 hover:text-[#5B54C4]">
+              {themeOff ? '메뉴줄 꾸밈 켜기' : '메뉴줄 꾸밈 끄기'}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  )
 }
 
-const SEASON_NAMES = ['봄', '여름', '가을', '겨울']
-const TOTAL_COLLECTIBLES = SEASON_POOLS.reduce((n, p) => n + p.length, 0)
-
-function seasonIdxOf(dateStr: string) {
-  const month = Number(dateStr.slice(5, 7))
-  return month >= 3 && month <= 5 ? 0 : month >= 6 && month <= 8 ? 1 : month >= 9 && month <= 11 ? 2 : 3
-}
-
-type Collected = { count: number; firstDate: string }
-type EventHit = { emoji: string; label: string; date: string; key: string }
-
-// 이벤트들을 시간순으로 도감 칸에 배정한다. 날짜+순번 해시로 고정 선택이라 새로고침해도 결과가 같다.
-// 1) 그 날짜 계절의 빈칸 → 2) 계절이 다 찼으면 다음 계절의 빈칸 → 3) 전부 찼으면 원래 계절 칸 ×N.
-function assignEvents(eventDates: { date: string; salt: number }[]) {
-  const collected = new Map<string, Collected>() // key = `${계절}:${칸}`
-  const hits: EventHit[] = []
-  const free = (s: number) => SEASON_POOLS[s].map((_, i) => i).filter(i => !collected.has(`${s}:${i}`))
-  for (const { date, salt } of eventDates) {
-    const h = hashCode(`${date}:${salt}`)
-    const home = seasonIdxOf(date)
-    let s = home
-    let idx: number
-    const own = free(home)
-    if (own.length > 0) {
-      idx = own[h % own.length]
-    } else {
-      // 다음 계절부터 차례로 빈칸을 찾는다(가을이 다 찼으면 겨울 → 봄 → 여름) — 11월에 여름 아이템이 튀어나오지 않게.
-      // 넘쳐 들어갈 때는 '제철 전용' 아이템(🎄 트리 등)은 고르지 않는다 — 그건 그 계절 날짜에 열린 이벤트로만 얻는다.
-      // 남은 빈칸이 전부 제철 전용이면 그때는 허용(영영 안 채워지는 일 방지).
-      const overflowFree = (si: number) => {
-        const f = free(si)
-        const notOnly = f.filter(i => !SEASON_POOLS[si][i].inSeasonOnly)
-        return notOnly.length > 0 ? notOnly : f
-      }
-      const nextSeason = [1, 2, 3].map(k => (home + k) % SEASON_POOLS.length).find(si => free(si).length > 0)
-      if (nextSeason !== undefined) {
-        const f = overflowFree(nextSeason)
-        s = nextSeason
-        idx = f[h % f.length]
-      } else {
-        idx = h % SEASON_POOLS[home].length
-      }
-    }
-    const key = `${s}:${idx}`
-    const prev = collected.get(key)
-    collected.set(key, prev ? { ...prev, count: prev.count + 1 } : { count: 1, firstDate: date })
-    hits.push({ ...SEASON_POOLS[s][idx], date, key })
-  }
-  return { collected, hits }
-}
 
 function StagePath({ stageIdx }: { stageIdx: number }) {
   return (
@@ -153,73 +99,6 @@ function StagePath({ stageIdx }: { stageIdx: number }) {
   )
 }
 
-function SeasonCollection({ collected, latestKey }: { collected: Map<string, Collected>; latestKey: string | null }) {
-  const [open, setOpen] = useState(false)
-  const themeOff = useSeasonThemeOff()
-  const n = collected.size
-  return (
-    <div className="mt-2.5">
-      <div className="flex items-center justify-between gap-2 text-[11px] text-[#9C9C96]">
-        <button onClick={() => setOpen(o => !o)} className="flex-1 flex items-center justify-between hover:text-[#5B54C4]">
-          <span className="flex items-center gap-1.5">
-            <span>🎒 계절 도감</span>
-            <span className="font-semibold text-[#4A4A46]">{n}/{TOTAL_COLLECTIBLES}</span>
-            <span className="inline-block w-16 h-1.5 bg-[#F0EFEC] rounded-full overflow-hidden">
-              <span className="block h-full bg-[#5B54C4]" style={{ width: `${(n / TOTAL_COLLECTIBLES) * 100}%` }} />
-            </span>
-          </span>
-          <span>{open ? '접기 ▴' : '펼치기 ▾'}</span>
-        </button>
-      </div>
-      {open && (
-        <div className="mt-1.5 flex items-center justify-between text-[10.5px] text-[#B0B0AA]">
-          <span>지금 채우는 계절을 모을수록 상단 메뉴줄이 그 계절 풍경으로 바뀌어요</span>
-          <button
-            onClick={() => setSeasonThemeOff(!themeOff)}
-            className="flex-shrink-0 ml-2 underline underline-offset-2 hover:text-[#5B54C4]"
-          >
-            {themeOff ? '테마 켜기' : '테마 끄기'}
-          </button>
-        </div>
-      )}
-      {open && (
-        <div className="mt-2 space-y-1">
-          {SEASON_POOLS.map((pool, s) => (
-            <div key={s} className="flex items-center gap-1">
-              <span className="w-10 text-[10.5px] text-[#B0B0AA] flex-shrink-0 whitespace-nowrap" title={pool.every((_, i) => collected.has(`${s}:${i}`)) ? `${SEASON_NAMES[s]} 완성` : undefined}>
-                {SEASON_NAMES[s]}{pool.every((_, i) => collected.has(`${s}:${i}`)) ? '🏅' : ''}
-              </span>
-              <div className="grid grid-cols-6 gap-1 flex-1">
-                {pool.map((item, i) => {
-                  const key = `${s}:${i}`
-                  const c = collected.get(key)
-                  return (
-                    <div
-                      key={key}
-                      title={c ? `${item.label} · ${c.firstDate}${c.count > 1 ? ` · ×${c.count}` : ''}` : '아직 못 모음'}
-                      className={`relative flex items-center justify-center h-7 rounded-lg border text-[14px] ${
-                        c
-                          ? key === latestKey ? 'border-[#5B54C4] bg-[#EEF1FE]' : 'border-[#E8E8E4] bg-[#F7F7F5]'
-                          : 'border-dashed border-[#E8E8E4] bg-white text-[11px] text-[#D0D0CA]'
-                      }`}
-                    >
-                      {c ? item.emoji : '?'}
-                      {c && c.count > 1 && (
-                        <span className="absolute -top-1.5 -right-1.5 text-[9px] font-semibold bg-[#5B54C4] text-white rounded-full px-1 leading-[14px]">
-                          ×{c.count}
-                        </span>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
 
 export default function TeamTree() {
   // 단계 간격(팀원 수 × 영업일)은 등록된 팀원 전체 기준 — 입사 예정자 제외 명단을 쓰면 인원이 바뀔 때마다 계절 단계가 다시 계산돼 튄다.
@@ -231,6 +110,7 @@ export default function TeamTree() {
   const [today, setToday] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [teamHolidays, setTeamHolidays] = useState<string[]>([])
   const treeIdRef = useRef<string | null>(null)
   const todayRef = useRef<string | null>(null)
   const meIdRef = useRef<string | null>(null)
@@ -250,6 +130,7 @@ export default function TeamTree() {
       setToday(dateStr)
       todayRef.current = dateStr
 
+      void fetch('/api/holidays').then(r => r.json()).then(j => { if (active && j?.ok) setTeamHolidays((j.holidays as { date: string }[]).map(h => h.date)) }).catch(() => {})
       const { data: tree } = await supabase.from('team_tree').select('id, planted_at').limit(1).maybeSingle()
       if (!active || !tree) { setLoaded(true); return }
       setTreeId(tree.id)
@@ -296,27 +177,25 @@ export default function TeamTree() {
     return [...counts.entries()].sort((a, b) => b[1] - a[1])
   }, [waterRows, currentMonth])
 
-  const interval = Math.max(members.length, 1) * BUSINESS_DAYS_PER_WEEK
-  const events = useMemo(() => {
-    if (waterRows.length <= MAX_STAGE_THRESHOLD) return []
-    const sorted = [...waterRows].sort((a, b) => a.watered_date.localeCompare(b.watered_date))
-    const dates: { date: string; salt: number }[] = []
-    for (let n = MAX_STAGE_THRESHOLD + interval; n <= sorted.length; n += interval) {
-      dates.push({ date: sorted[n - 1].watered_date, salt: n })
-    }
-    return dates
-  }, [waterRows, interval])
-  const { collected, hits } = useMemo(() => assignEvents(events), [events])
+  // 주간 목표 인원은 지금 근무 중인 팀원(입사 예정자 제외)
+  const people = members.filter(m => !m.hired_at || !today || m.hired_at <= today).length || members.length
+  const countByDate = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const r of waterRows) m.set(r.watered_date, (m.get(r.watered_date) ?? 0) + 1)
+    return m
+  }, [waterRows])
+  const holidaySet = useMemo(() => {
+    const y = today ? Number(today.slice(0, 4)) : new Date().getFullYear()
+    return new Set([...baseHolidays(y - 1), ...baseHolidays(y), ...baseHolidays(y + 1), ...teamHolidays])
+  }, [today, teamHolidays])
+  const week: WeekStatus | null = useMemo(() => (today ? weekStatus(today, people, countByDate, holidaySet) : null), [today, people, countByDate, holidaySet])
 
-  // 상단 메뉴줄 계절 풍경에 "지금 채우고 있는 계절"(가장 최근 이벤트가 들어간 계절)의 도감 상태를 알린다.
-  // 날짜 기준이 아니라 이 기준인 이유: 가을이 다 차서 11월에 겨울 칸을 채우기 시작하면 메뉴줄도 바로 겨울로 넘어가야 팀 나무와 맞는다.
+  // 상단 메뉴줄에 이번 주 상태를 알린다(거목 이후에만)
+  const grown = waterRows.length >= MAX_STAGE_THRESHOLD
   useEffect(() => {
-    const last = hits[hits.length - 1]
-    if (!last) { publishSeasonTheme(null); return }
-    const s = Number(last.key.split(':')[0])
-    const order = [...new Set(hits.filter(h => h.key.startsWith(`${s}:`)).map(h => h.emoji))]
-    publishSeasonTheme({ season: s, got: SEASON_POOLS[s].filter((_, i) => collected.has(`${s}:${i}`)).length, total: SEASON_POOLS[s].length, order })
-  }, [hits, collected])
+    if (!week || !grown) { publishSeasonTheme(null); return }
+    publishSeasonTheme({ month: week.month, event: week.event, pct: week.pct, phase: week.phase })
+  }, [week, grown])
 
   async function water() {
     if (!me || !today || !treeId || busy || todayWaterers.includes(me.id)) return
@@ -344,24 +223,18 @@ export default function TeamTree() {
   const iHaveWatered = !!me && todayWaterers.includes(me.id)
   const waterers = todayWaterers.map(id => members.find(m => m.id === id)).filter((m): m is NonNullable<typeof m> => !!m)
 
-  const sinceMax = Math.max(total - MAX_STAGE_THRESHOLD, 0)
-  const remainder = sinceMax % interval
-  const remainingToNextEvent = sinceMax > 0 && remainder === 0 ? interval : interval - remainder
-
-  // 지금까지 달성한 모든 것(도달한 성장 단계 + 거목 이후 이벤트)을 시간순으로 — 마지막 것이 대표로 크게 나온다.
-  const achievedStages = STAGES.slice(0, stageIdx + 1)
-  const historyBadges: Badge[] = [
-    ...achievedStages.map(s => ({ emoji: s.emoji, label: s.label })),
-    ...hits.map(e => ({ emoji: e.emoji, label: e.label, date: e.date })),
-  ]
-  const featured = historyBadges[historyBadges.length - 1]
-
-  const progressPct = next
-    ? Math.min(100, Math.round(((total - stage.min) / (next.min - stage.min)) * 100))
-    : Math.round((remainder / interval) * 100)
-  const subtext = next
-    ? `🌿 다음 단계(${next.label})까지 ${next.min - total}회`
-    : `🎊 다음 이벤트까지 ${remainingToNextEvent}회`
+  // 거목 전: 성장 단계 / 거목 후: 이번 주 이벤트
+  const weekly = !next && week
+  const featured = weekly ? { emoji: week.event.emoji, label: `${week.event.title} 주간` } : { emoji: stage.emoji, label: stage.label }
+  const progressPct = weekly
+    ? Math.round(week.pct * 100)
+    : next ? Math.min(100, Math.round(((total - stage.min) / (next.min - stage.min)) * 100)) : 100
+  const subtext = weekly
+    ? week.phase === 'progress'
+      ? `💧 목요일까지 ${week.count}/${week.target}${week.count >= week.target ? ' · 금요일에 열려요 🔓' : ''}`
+      : week.phase === 'complete' ? `🎉 이번 주 성공 ${week.count}/${week.target}` : `💧 이번 주 ${week.count}/${week.target} · 월요일에 새로 시작`
+    : next ? `🌿 다음 단계(${next.label})까지 ${next.min - total}회` : ''
+  const isWin = (monday: string) => weekCount(monday, countByDate) >= weekTarget(monday, people, holidaySet)
 
   return (
     <div className="bg-white border border-[#E8E8E4] rounded-2xl p-5">
@@ -400,41 +273,23 @@ export default function TeamTree() {
         </button>
       </div>
 
-      {/* 거목 전에는 성장 단계 길, 거목 이후에는 지금 채우는 계절 6칸(모은 것은 선명하게, 남은 것은 흐리게 미리보기) */}
-      {stageIdx === STAGES.length - 1 && hits.length > 0 ? (
-        (() => {
-          const s = Number(hits[hits.length - 1].key.split(':')[0])
-          const got = SEASON_POOLS[s].filter((_, i) => collected.has(`${s}:${i}`)).length
-          return (
-            <div className="mt-3 pt-3 border-t border-[#E8E8E4] flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[#9C9C96] whitespace-nowrap">
-                {SEASON_NAMES[s]} <span className="font-semibold text-[#4A4A46]">{got}/{SEASON_POOLS[s].length}</span>
-              </span>
-              <div className="flex items-center gap-1">
-                {SEASON_POOLS[s].map((p, i) => {
-                  const have = collected.has(`${s}:${i}`)
-                  return (
-                    <span
-                      key={i}
-                      title={have ? p.label : `${p.label} (아직 못 모음${p.inSeasonOnly ? ' · 제철에만' : ''})`}
-                      className={`text-[15px] leading-none ${have ? '' : 'opacity-25 grayscale'}`}
-                    >
-                      {p.emoji}
-                    </span>
-                  )
-                })}
-              </div>
+      {weekly && today ? (
+        <div className="mt-3 pt-3 border-t border-[#E8E8E4]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-[#9C9C96] whitespace-nowrap">이번 주</span>
+            <div className="flex items-center gap-1">
+              {[week.event.emoji, ...week.event.items].map((e, i) => (
+                <span key={i} className={`text-[15px] leading-none ${week.phase === 'complete' || week.pct >= (i + 1) / 4 ? '' : 'opacity-25 grayscale'}`}>{e}</span>
+              ))}
             </div>
-          )
-        })()
+          </div>
+          <YearCalendar year={Number(week.monday.slice(0, 4))} thisMonday={week.monday} isWin={isWin} />
+        </div>
       ) : (
         <div className="mt-3 pt-3 border-t border-[#E8E8E4] flex items-center justify-between gap-2">
           <span className="text-[11px] text-[#9C9C96]">성장 단계</span>
           <StagePath stageIdx={stageIdx} />
         </div>
-      )}
-      {stageIdx === STAGES.length - 1 && (
-        <SeasonCollection collected={collected} latestKey={hits[hits.length - 1]?.key ?? null} />
       )}
 
       {waterers.length > 0 && (
