@@ -7,6 +7,29 @@ const ids = ['a', 'b', 'c']
 const dice = (s: BoardState, to: number): [number, number] => { const n = ((to - current(s).pos + N_TILES) % N_TILES) || N_TILES; const d1 = Math.min(6, Math.max(1, n - 6)); return [d1, n - d1] }
 const roll = (s: BoardState, to: number) => { const [d1, d2] = dice(s, to); return act(s, current(s).id, { kind: 'roll', d1, d2 }, T0) }
 
+describe('회사 한 바퀴 · 투자', () => {
+  it('산 직후·내 땅에 다시 서면 투자 → 통행료 = 기본 + 투자금 × 2, 땅 값까지만', () => {
+    let s = newBoard(ids, T0)
+    s = roll(s, 2); s = act(s, 'a', { kind: 'buy' }, T0) // 탕비실 120
+    expect(act(s, 'a', { kind: 'invest', amount: 70 }, T0)).toBe(s) // 정해진 금액만
+    s = act(s, 'a', { kind: 'invest', amount: 100 }, T0)
+    expect(s.owners[2].inv).toBe(100)
+    expect(s.players[0].cash).toBe(START_CASH - 220)
+    expect(current(s).id).toBe('b')
+    s = roll(s, 2) // b가 걸림
+    const fee = tollOf(120, 0, false) + 200
+    expect(s.players[1].cash).toBe(START_CASH - fee)
+    expect(s.players[0].cash).toBe(START_CASH - 220 + fee)
+    expect(assets(s, 'a')).toBe(s.players[0].cash + 120 + 100)
+  })
+  it('투자 합계는 땅 값까지(남은 자리가 50보다 적으면 투자 단계 없음)', () => {
+    let s = newBoard(['a', 'b'], T0)
+    s.owners[1] = { id: 'a', lv: 0, inv: 100 } // 로비 100 — 꽉 참
+    s = roll(s, 1)
+    expect(current(s).id).toBe('b')
+  })
+})
+
 describe('회사 한 바퀴', () => {
   it('판은 24칸, 모서리·카드·장소 개수', () => {
     expect(TILES.length).toBe(24)
@@ -20,13 +43,15 @@ describe('회사 한 바퀴', () => {
     s = roll(s, 2) // 탕비실(120)
     expect(s.phase).toBe('buy')
     s = act(s, 'a', { kind: 'buy' }, T0)
-    expect(s.owners[2]).toEqual({ id: 'a', lv: 0 })
+    expect(s.owners[2]).toEqual({ id: 'a', lv: 0, inv: 0 })
     expect(s.players[0].cash).toBe(START_CASH - 120)
+    expect(s.phase).toBe('buy') // 산 김에 투자할지
+    s = act(s, 'a', { kind: 'pass' }, T0)
     expect(current(s).id).toBe('b')
   })
   it('남의 장소에 서면 통행료, 같은 구역 독점이면 2배', () => {
     let s = newBoard(ids, T0)
-    s = roll(s, 2); s = act(s, 'a', { kind: 'buy' }, T0) // a 탕비실
+    s = roll(s, 2); s = act(s, 'a', { kind: 'buy' }, T0); s = act(s, 'a', { kind: 'pass' }, T0) // a 탕비실
     s = roll(s, 2) // b 탕비실 → 통행료
     expect(s.players[1].cash).toBe(START_CASH - tollOf(120, 0, false))
     expect(s.players[0].cash).toBe(START_CASH - 120 + tollOf(120, 0, false))
@@ -80,7 +105,7 @@ describe('회사 한 바퀴', () => {
       for (let i = 0; i < 400 && s.phase !== 'over'; i++) {
         const p = current(s)
         if (s.phase === 'roll') s = act(s, p.id, { kind: 'roll', d1: 1 + Math.floor(rnd() * 6), d2: 1 + Math.floor(rnd() * 6) }, T0)
-        else if (s.phase === 'buy') s = act(s, p.id, { kind: rnd() < 0.7 ? 'buy' : 'pass' }, T0)
+        else if (s.phase === 'buy') { const k = rnd(); s = act(s, p.id, k < 0.5 ? { kind: 'buy' } : k < 0.8 ? { kind: 'invest', amount: [50, 100, 200][Math.floor(rnd() * 3)] } : { kind: 'pass' }, T0); if (s.phase === 'buy' && current(s).id === p.id) s = act(s, p.id, { kind: 'pass' }, T0) }
         else if (s.phase === 'trip') s = act(s, p.id, { kind: 'trip', to: Math.floor(rnd() * 18) }, T0)
         for (const q of s.players) { expect(q.pos).toBeGreaterThanOrEqual(0); expect(q.pos).toBeLessThan(24) }
       }

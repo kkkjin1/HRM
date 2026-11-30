@@ -7,7 +7,7 @@
 // 규칙·상태는 lib/companyBoard.ts.
 
 import { useEffect, useRef, useState } from 'react'
-import { LAPS, MAX_LEVEL, N_TILES, TILES, TRIP, assets, canAct, current, lastPay, monopoly, tierOf, tollOf, upgradeCost, GROUP_COLORS, type Action, type BoardState, type LogLine } from '@/lib/companyBoard'
+import { INVEST_STEPS, LAPS, MAX_LEVEL, N_TILES, TILES, TRIP, assets, canAct, current, feeAt, investRoom, lastPay, monopoly, tierOf, tollOf, GROUP_COLORS, type Action, type BoardState, type LogLine } from '@/lib/companyBoard'
 
 export type BoardPeople = { nameOf: (id: string) => string; colorOf: (id: string) => string }
 
@@ -70,12 +70,30 @@ function useNewsPop(s: BoardState) {
     const key = last.t + last.text
     if (key === seen.current) return
     seen.current = key
-    if (last.text.startsWith('🎲 ') || last.pay) return // 주사위 숫자는 주사위로 보여 준다
+    if (last.text.startsWith('🎲 ') || last.pay || last.card) return // 주사위 숫자는 주사위로 보여 준다
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 새 소식 연출 시작
     setPop(last.text)
     const t = setTimeout(() => setPop(null), 2600)
     return () => clearTimeout(t)
   }, [s.log])
+  return pop
+}
+
+// 깜짝 카드를 뽑으면 3.5초 동안 카드를 크게
+function useCardPop(s: BoardState) {
+  const last = s.log[s.log.length - 1]
+  const card = last?.card ? last : null
+  const [pop, setPop] = useState<LogLine | null>(null)
+  const seen = useRef(card ? card.t + card.text : '')
+  useEffect(() => {
+    if (!card) return
+    const key = card.t + card.text
+    if (key === seen.current) return
+    seen.current = key
+    setPop(card)
+    const t = setTimeout(() => setPop(null), 3500)
+    return () => clearTimeout(t)
+  }, [card])
   return pop
 }
 
@@ -107,6 +125,7 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
   const shown = useWalkingPositions(s)
   const pop = useNewsPop(s)
   const payPop = usePayPop(s)
+  const cardPop = useCardPop(s)
   const recent = lastPay(s)
   const myTurn = canAct(s, meId) && !busy
   const cur = current(s)
@@ -158,22 +177,45 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
         <BigBtn color="#F97316" onClick={roll} big>🎲 굴리기</BigBtn>
       </div>
     )
-  } else if (myTurn && s.phase === 'buy' && here?.price) {
-    const up = mine?.id === meId
-    const cost = up ? upgradeCost(here.price) : here.price
+  } else if (myTurn && s.phase === 'buy' && here?.price && mine?.id === meId) {
+    // 내 땅: 투자 — 넣은 돈 × 2만큼 통행료가 오른다
     const mono = monopoly(s, here.group!, meId)
+    const fee = tollOf(here.price, mine.lv, mono, mine.inv ?? 0)
+    const room = investRoom(here.price, mine)
+    center = (
+      <div className="flex flex-col items-center gap-2">
+        <div className="flex w-[230px] flex-col items-center rounded-2xl border-4 bg-white px-3 pb-3 pt-0 shadow-lg" style={{ borderColor: GROUP_COLORS[here.group!] }}>
+          <div className="mb-2 h-3 w-[calc(100%+1.5rem)] rounded-t-xl" style={{ background: GROUP_COLORS[here.group!] }} />
+          <p className="text-[40px] leading-none">{here.emoji}</p>
+          <p className="mt-1 text-[18px] font-black text-[#1C1917]">{here.name} 💰투자</p>
+          <p className="mt-1 text-[14px] font-bold text-[#57534E]">지금 통행료 <b className="text-[#16A34A]">{won(fee)}</b></p>
+        </div>
+        <div className="flex flex-wrap justify-center gap-1.5">
+          {INVEST_STEPS.map(a => {
+            const ok = a <= me!.cash && a <= room
+            return (
+              <button key={a} type="button" disabled={!ok} onClick={() => onAct({ kind: 'invest', amount: a })}
+                className="flex flex-col items-center rounded-2xl bg-[#16A34A] px-3 py-1.5 font-black text-white shadow-md active:scale-95 disabled:opacity-30">
+                <span className="text-[15px]">+{a}</span>
+                <span className="text-[11px] opacity-90">→ {won(fee + a * 2)}</span>
+              </button>
+            )
+          })}
+          <BigBtn color="#A8A29E" onClick={() => onAct({ kind: 'pass' })}>그만</BigBtn>
+        </div>
+      </div>
+    )
+  } else if (myTurn && s.phase === 'buy' && here?.price) {
     center = (
       <div className="flex flex-col items-center gap-2">
         <div className="flex w-[200px] flex-col items-center rounded-2xl border-4 bg-white px-3 pb-3 pt-0 shadow-lg" style={{ borderColor: GROUP_COLORS[here.group!] }}>
           <div className="mb-2 h-3 w-[calc(100%+1.5rem)] rounded-t-xl" style={{ background: GROUP_COLORS[here.group!] }} />
           <p className="text-[48px] leading-none">{here.emoji}</p>
           <p className="mt-1 text-[20px] font-black text-[#1C1917]">{here.name}</p>
-          {up
-            ? <p className="mt-1 text-[14px] font-bold text-[#57534E]">{'★'.repeat(mine!.lv + 1)} 받는 돈 {tollOf(here.price, mine!.lv, mono)} → <b className="text-[#16A34A]">{tollOf(here.price, mine!.lv + 1, mono)}</b></p>
-            : <p className="mt-1 text-[14px] font-bold text-[#57534E]">남이 서면 <b className="text-[#16A34A]">{tollOf(here.price, 0, false)}</b> 받아요</p>}
+          <p className="mt-1 text-[14px] font-bold text-[#57534E]">남이 서면 <b className="text-[#16A34A]">{tollOf(here.price, 0, false)}</b> 받아요</p>
         </div>
         <div className="flex gap-2">
-          <BigBtn color="#16A34A" onClick={() => onAct({ kind: 'buy' })}>{up ? '★ 올리기' : '사기'} 💰{won(cost)}</BigBtn>
+          <BigBtn color="#16A34A" onClick={() => onAct({ kind: 'buy' })}>사기 💰{won(here.price)}</BigBtn>
           <BigBtn color="#A8A29E" onClick={() => onAct({ kind: 'pass' })}>안 사기</BigBtn>
         </div>
       </div>
@@ -204,8 +246,8 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
         const corner = i % 6 === 0
         const pickable = myTurn && s.phase === 'trip' && i !== TRIP && !walking
         const ownerColor = o ? people.colorOf(o.id) : null
-        const tier = t.price ? TIER[tierOf(t.price)] : null
-        const fee = t.price && o ? tollOf(t.price, o.lv, monopoly(s, t.group!, o.id)) : null
+        const fee = t.price && o ? feeAt(s, i) : null
+        const tier = t.price ? TIER[tierOf(t.price, fee ?? 0)] : null
         return (
           <button key={i} type="button" disabled={!pickable} onClick={() => pickable && onAct({ kind: 'trip', to: i })}
             className={`absolute flex flex-col items-center justify-center border border-white ${pickable ? 'animate-pulse cursor-pointer hover:brightness-95' : 'cursor-default'}`}
@@ -214,7 +256,7 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
             <span style={{ fontSize: corner ? 34 : 28, lineHeight: 1 }}>{t.emoji}</span>
             <span className="mt-1 text-[11px] font-bold text-[#44403C]">{t.kind === 'place' ? t.name : t.name}</span>
             {t.price && !o && <span className="text-[10.5px] font-bold" style={{ color: tier!.ink }}>💰{t.price}</span>}
-            {fee !== null && <span className="text-[11.5px] font-black" style={{ color: tier!.ink }}>💸{fee}{o!.lv > 0 ? ' ' + '★'.repeat(o!.lv) : ''}</span>}
+            {fee !== null && <span className="text-[11.5px] font-black" style={{ color: tier!.ink }}>💸{fee}{o!.lv > 0 ? ' ' + '★'.repeat(o!.lv) : ''}{(o!.inv ?? 0) > 0 ? ' 📈' : ''}</span>}
             {o && <span className="absolute left-1 top-3 rounded-r-md rounded-tl-sm py-px pl-1 pr-1.5 text-[10px] font-black leading-tight text-white shadow-sm" style={{ background: ownerColor! }}>🚩{short(people.nameOf(o.id))}</span>}
           </button>
         )
@@ -235,6 +277,15 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
       {/* 가운데 */}
       <div className="absolute flex items-center justify-center rounded-2xl bg-white" style={{ left: CELL, top: CELL, width: CELL * 5, height: CELL * 5 }}>
         {center}
+        {cardPop?.card && !payPop && (
+          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl bg-white">
+            <div className="flex w-[220px] flex-col items-center gap-2 rounded-2xl border-4 border-[#38BDF8] bg-[#F0F9FF] px-4 py-5 shadow-lg">
+              <p className="text-[13px] font-black text-[#0369A1]">🎁 {people.nameOf(cardPop.card.who)}의 깜짝 카드</p>
+              <p className="text-[52px] leading-none">{cardPop.card.emoji}</p>
+              <p className="text-center text-[17px] font-black text-[#1C1917]">{cardPop.card.text}</p>
+            </div>
+          </div>
+        )}
         {payPop?.pay && (
           <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl bg-white">
             <PayCard line={payPop} people={people} big />

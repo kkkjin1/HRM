@@ -3,8 +3,10 @@
 // 순수 로직만 — 저장(Supabase)·화면은 따로. 상태는 JSON 그대로 저장할 수 있게 평범한 객체로.
 //
 // 규칙 요약
-// - 24칸 한 바퀴(모서리 4: 출발·야근·연차·출장 / 결재 카드 4 / 사내 장소 16 = 8구역×2칸)
-// - 내 차례: 주사위 2개 굴리기 → 이동 → 칸 효과. 빈 장소면 살지 말지, 내 장소면 꾸미기(통행료↑), 남의 장소면 통행료
+// - 24칸 한 바퀴(모서리 4: 출발·야근·연차·출장 / 깜짝 카드 4 / 사내 장소 16 = 8구역×2칸)
+// - 내 차례: 주사위 2개 굴리기 → 이동 → 칸 효과. 빈 장소면 살지 말지, 내 장소면(산 직후 포함) 투자, 남의 장소면 통행료
+// - 투자(2026-11-30): 내 땅에 금액을 골라 넣으면 통행료가 투자금 × 2만큼 오른다(한 칸 투자 합계는 그 땅 값까지)
+// - 판은 멤버를 골라 여러 개 동시에(최대 5판) — 참가자만 그 판에 쓸 수 있다
 // - 출발을 지나면 월급 +200. 같은 구역 2칸을 다 가지면 통행료 2배
 // - 누군가 3바퀴를 다 돌면 그 자리에서 판 끝 → 자산(현금 + 장소 값) 1위 우승. 돈이 모자라면 파산(그 사람만 빠짐)
 // - 차례가 평일 근무시간 기준 4시간 넘게 멈추면 누구 화면에서든 자동으로 굴려 준다(사지는 않음)
@@ -27,19 +29,19 @@ const P = (name: string, emoji: string, group: number, price: number): Tile => (
 export const TILES: Tile[] = [
   { kind: 'start', name: '출근', emoji: '🏁' },
   P('로비', '🛋', 0, 100), P('탕비실', '☕', 0, 120),
-  { kind: 'card', name: '결재 카드', emoji: '📋' },
+  { kind: 'card', name: '깜짝 카드', emoji: '🎁' },
   P('소회의실', '🪑', 1, 140), P('대회의실', '📊', 1, 160),
   { kind: 'night', name: '야근', emoji: '🌙' },
   P('라운지', '🛋️', 2, 180), P('옥상정원', '🌿', 2, 200),
-  { kind: 'card', name: '결재 카드', emoji: '📋' },
+  { kind: 'card', name: '깜짝 카드', emoji: '🎁' },
   P('사내 카페', '🧋', 3, 220), P('헬스장', '🏋', 3, 240),
   { kind: 'vacation', name: '연차', emoji: '🏖' },
   P('서버실', '🖥', 4, 260), P('개발팀', '💻', 4, 280),
-  { kind: 'card', name: '결재 카드', emoji: '📋' },
+  { kind: 'card', name: '깜짝 카드', emoji: '🎁' },
   P('디자인실', '🎨', 5, 300), P('스튜디오', '📷', 5, 320),
   { kind: 'trip', name: '출장', emoji: '🛫' },
   P('영업팀', '🤝', 6, 340), P('전시장', '🏟', 6, 360),
-  { kind: 'card', name: '결재 카드', emoji: '📋' },
+  { kind: 'card', name: '깜짝 카드', emoji: '🎁' },
   P('비서실', '📞', 7, 380), P('임원실', '👔', 7, 400),
 ]
 export const N_TILES = TILES.length // 24
@@ -47,18 +49,28 @@ export const NIGHT = 6
 export const VACATION = 12
 export const TRIP = 18
 
-// 통행료: 꾸민 단계(0~2)에 따라, 같은 구역 독점이면 2배
-export const tollOf = (price: number, level: number, monopoly: boolean) => Math.round(price * [0.3, 0.7, 1.2][level] / 10) * 10 * (monopoly ? 2 : 1)
-// 칸 위험도 3단계(값 구간) — 0 약함(100~200) · 1 중간(220~320) · 2 위험(340~400)
-export const tierOf = (price: number) => (price <= 200 ? 0 : price <= 320 ? 1 : 2)
+// 통행료: 기본(꾸민 단계 0~2 — 예전 판 호환), 같은 구역 독점이면 2배 + 투자금 × 2
+export const tollOf = (price: number, level: number, monopoly: boolean, inv = 0) => Math.round(price * [0.3, 0.7, 1.2][level] / 10) * 10 * (monopoly ? 2 : 1) + inv * INVEST_RATE
+export const INVEST_RATE = 2
+export const INVEST_STEPS = [50, 100, 200]
+export const investRoom = (price: number, o: Owner) => Math.max(0, price - (o.inv ?? 0)) // 더 넣을 수 있는 금액
+// 그 칸에 지금 걸리면 내는 돈(주인 없으면 기본)
+export function feeAt(s: BoardState, i: number) {
+  const t = TILES[i], o = s.owners[i]
+  if (!t.price) return 0
+  return o ? tollOf(t.price, o.lv, monopoly(s, t.group!, o.id), o.inv ?? 0) : tollOf(t.price, 0, false)
+}
+// 칸 위험도 3단계 — 땅 값 구간(0 약함 100~200 · 1 중간 220~320 · 2 위험 340~400)과 지금 통행료(<100 · <250 · 그 이상) 중 높은 쪽
+export const tierOf = (price: number, fee = 0) => Math.max(price <= 200 ? 0 : price <= 320 ? 1 : 2, fee < 100 ? 0 : fee < 250 ? 1 : 2)
 export const lastPay = (s: BoardState) => { for (let i = s.log.length - 1; i >= 0; i--) if (s.log[i].pay) return s.log[i]; return null }
 export const upgradeCost = (price: number) => Math.round(price * 0.5 / 10) * 10
 
 export type BPlayer = { id: string; pos: number; cash: number; laps: number; skip: number; out: boolean; pass: number } // pass = 통행료 면제권 수
-export type Owner = { id: string; lv: number }
+export type Owner = { id: string; lv: number; inv?: number } // inv = 투자금 합계
 export type Phase = 'roll' | 'buy' | 'trip' | 'over'
 export type Pay = { from: string; to: string; amount: number; tile: number }
-export type LogLine = { t: number; text: string; pay?: Pay } // pay = 통행료(누가 누구에게 얼마) — 화면이 크게 보여 준다
+export type CardPop = { emoji: string; text: string; who: string }
+export type LogLine = { t: number; text: string; pay?: Pay; card?: CardPop } // pay = 통행료(누가 누구에게 얼마) — 화면이 크게 보여 준다
 export type BoardState = {
   players: BPlayer[]
   turn: number // players 인덱스
@@ -79,7 +91,7 @@ export function newBoard(ids: string[], now: number): BoardState {
 }
 
 const clone = (s: BoardState): BoardState => JSON.parse(JSON.stringify(s))
-const say = (s: BoardState, now: number, text: string, pay?: Pay) => { s.log = [...s.log, pay ? { t: now, text, pay } : { t: now, text }].slice(-LOG_MAX) }
+const say = (s: BoardState, now: number, text: string, pay?: Pay, card?: CardPop) => { s.log = [...s.log, { t: now, text, ...(pay ? { pay } : {}), ...(card ? { card } : {}) }].slice(-LOG_MAX) }
 export const current = (s: BoardState) => s.players[s.turn]
 export const monopoly = (s: BoardState, group: number, id: string) =>
   TILES.every((t, i) => t.group !== group || s.owners[i]?.id === id)
@@ -87,7 +99,7 @@ export function assets(s: BoardState, id: string) {
   const p = s.players.find(x => x.id === id)
   if (!p || p.out) return 0
   let v = p.cash
-  for (const [k, o] of Object.entries(s.owners)) if (o.id === id) { const t = TILES[Number(k)]; v += (t.price ?? 0) + o.lv * upgradeCost(t.price ?? 0) }
+  for (const [k, o] of Object.entries(s.owners)) if (o.id === id) { const t = TILES[Number(k)]; v += (t.price ?? 0) + o.lv * upgradeCost(t.price ?? 0) + (o.inv ?? 0) }
   return v
 }
 
@@ -137,7 +149,7 @@ function land(s: BoardState, p: BPlayer, now: number, name: (id: string) => stri
     case 'trip': s.phase = 'trip'; say(s, now, `🛫 ${name(p.id)} 출장 — 가고 싶은 칸을 고르세요`); return
     case 'card': {
       const c = CARDS[Math.floor(cardRnd(s, p) * CARDS.length)]
-      say(s, now, `📋 ${name(p.id)} 결재 카드: ${c.emoji} ${c.text}`)
+      say(s, now, `🎁 ${name(p.id)} 깜짝 카드: ${c.emoji} ${c.text}`, undefined, { emoji: c.emoji, text: c.text, who: p.id })
       c.apply(s, p, now, name)
       settle(s, p, now, name)
       return
@@ -145,11 +157,11 @@ function land(s: BoardState, p: BPlayer, now: number, name: (id: string) => stri
     case 'place': {
       const o = s.owners[p.pos]
       if (!o) { if (p.cash >= (t.price ?? 0)) s.phase = 'buy'; return }
-      if (o.id === p.id) { if (o.lv < MAX_LEVEL && p.cash >= upgradeCost(t.price!)) s.phase = 'buy'; return }
+      if (o.id === p.id) { if (canInvest(p, t, o)) s.phase = 'buy'; return }
       const owner = s.players.find(x => x.id === o.id)
       if (!owner || owner.out) return
       if (p.pass > 0) { p.pass -= 1; say(s, now, `🎫 ${name(p.id)} 면제권으로 ${name(o.id)}의 ${t.name} 통행료 면제`); return }
-      const fee = tollOf(t.price!, o.lv, monopoly(s, t.group!, o.id))
+      const fee = tollOf(t.price!, o.lv, monopoly(s, t.group!, o.id), o.inv ?? 0)
       const paid = Math.min(fee, Math.max(0, p.cash))
       p.cash -= fee
       owner.cash += paid
@@ -166,6 +178,8 @@ function cardRnd(s: BoardState, p: BPlayer) {
   return ((h >>> 0) % 10000) / 10000
 }
 // 돈이 마이너스면 파산 — 장소는 다시 빈 칸으로
+const canInvest = (p: BPlayer, t: Tile, o: Owner) => !!t.price && p.cash >= INVEST_STEPS[0] && investRoom(t.price, o) >= INVEST_STEPS[0]
+
 function settle(s: BoardState, p: BPlayer, now: number, name: (id: string) => string) {
   if (p.cash >= 0 || p.out) return
   p.out = true
@@ -196,7 +210,7 @@ function nextTurn(s: BoardState, now: number, name: (id: string) => string) {
 }
 
 // ── 행동(내 차례에만) — 모두 새 상태를 돌려준다(원본 불변) ─────────────
-export type Action = { kind: 'roll'; d1: number; d2: number } | { kind: 'buy' } | { kind: 'pass' } | { kind: 'trip'; to: number }
+export type Action = { kind: 'roll'; d1: number; d2: number } | { kind: 'buy' } | { kind: 'invest'; amount: number } | { kind: 'pass' } | { kind: 'trip'; to: number }
 export function canAct(s: BoardState, id: string) { return s.phase !== 'over' && current(s)?.id === id }
 export function act(prev: BoardState, id: string, a: Action, now: number, name: (id: string) => string = x => x): BoardState {
   if (!canAct(prev, id)) return prev
@@ -212,8 +226,23 @@ export function act(prev: BoardState, id: string, a: Action, now: number, name: 
   }
   if (a.kind === 'buy' && s.phase === 'buy') {
     const t = TILES[p.pos], o = s.owners[p.pos]
-    if (!o && p.cash >= t.price!) { p.cash -= t.price!; s.owners[p.pos] = { id: p.id, lv: 0 }; say(s, now, `🏷 ${name(p.id)} ${t.emoji} ${t.name} 구입 (${t.price})`) }
-    else if (o?.id === p.id && o.lv < MAX_LEVEL && p.cash >= upgradeCost(t.price!)) { p.cash -= upgradeCost(t.price!); o.lv += 1; say(s, now, `✨ ${name(p.id)} ${t.name} 꾸미기 ${o.lv}단계 (통행료↑)`) }
+    if (!o && p.cash >= t.price!) {
+      p.cash -= t.price!
+      const mine: Owner = { id: p.id, lv: 0, inv: 0 }
+      s.owners[p.pos] = mine
+      say(s, now, `🏷 ${name(p.id)} ${t.emoji} ${t.name} 구입 (${t.price})`)
+      if (canInvest(p, t, mine)) return s // 산 김에 바로 투자할지 고르기(같은 'buy' 단계)
+    }
+    nextTurn(s, now, name)
+    return s
+  }
+  if (a.kind === 'invest' && s.phase === 'buy') {
+    const t = TILES[p.pos], o = s.owners[p.pos]
+    const amt = Math.round(a.amount)
+    if (!t.price || o?.id !== p.id || !INVEST_STEPS.includes(amt) || amt > p.cash || amt > investRoom(t.price, o)) return prev
+    p.cash -= amt
+    o.inv = (o.inv ?? 0) + amt
+    say(s, now, `💰 ${name(p.id)} ${t.emoji} ${t.name}에 ${amt} 투자 → 통행료 ${tollOf(t.price, o.lv, monopoly(s, t.group!, o.id), o.inv)}`)
     nextTurn(s, now, name)
     return s
   }
