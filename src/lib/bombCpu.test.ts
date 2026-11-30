@@ -10,7 +10,7 @@ function simulate(seed: number, n: 2 | 4 | 6, map: MapId = 'forest') {
   const mems = Object.fromEntries(s.players.map((p, i) => [p.id, newCpuMem(mulberry32(seed * 7 + i))]))
   const blocksStart = s.blocksLeft
   let selfHits = 0, rescues = 0
-  for (let i = 0; i < 260 * 60 && s.endedAt === null; i++) {
+  for (let i = 0; i < 320 * 60 && s.endedAt === null; i++) { // 큰 맵 제한 300초까지
     const inputs: Record<string, BombInput> = {}
     for (const p of s.players) inputs[p.id] = cpuInput(s, p, mems[p.id])
     stepBomb(s, inputs, DT)

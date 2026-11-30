@@ -7,7 +7,7 @@
 
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FieldLock, PreviewSource } from '@/lib/useFieldLocks'
-import { dashToBullet } from '@/lib/dashBullet'
+import { bulletTab, dashToBullet } from '@/lib/dashBullet'
 
 // kind: 'note' = 팀원 자유 메모, 'comment' = 그 옆 팀장 코멘트(회의×팀원마다 한 칸씩).
 export type ProgressKind = 'note' | 'comment'
@@ -126,6 +126,19 @@ export default function MemberNote({ meetingId, memberId, memberName, row, onSav
           // 잠금은 포커스가 아니라 첫 입력 때 잡는다 — 클릭만 해도 남의 화면에 "작성 중"이 뜨지 않게.
           if (readOnly || lock || (locks && !locks.acquire(lockField))) return
           const text = dashToBullet(e.target).slice(0, 5000)
+          setDraft(d => d ? { ...d, text } : { text, baseText: row?.content ?? '', baseVersion: row?.version ?? 0 })
+          locks?.preview(lockField, text)
+        }}
+        onKeyDown={e => {
+          // 블릿 줄에서 Tab = 2단계 ◦ / Shift+Tab = 1단계
+          if (e.key !== 'Tab' || e.nativeEvent.isComposing || readOnly || lock) return
+          const el = e.currentTarget
+          const before = el.value
+          const next = bulletTab(el, e.shiftKey)
+          if (next === null) return
+          e.preventDefault(); e.stopPropagation()
+          if (next === before || (locks && !locks.acquire(lockField))) return
+          const text = next.slice(0, 5000)
           setDraft(d => d ? { ...d, text } : { text, baseText: row?.content ?? '', baseVersion: row?.version ?? 0 })
           locks?.preview(lockField, text)
         }}

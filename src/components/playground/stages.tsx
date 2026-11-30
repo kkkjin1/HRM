@@ -7,7 +7,8 @@
 import {
   ARCH_BOX, ARCH_LINE, ARCH_PASS, ARCH_SHOTS, ARENA_L, ARENA_R, BACK_X, BOW_H, CURL_PASS, CURL_STONES, GY, H, HACK_BOX, HACK_X, HOG_X,
   HOUSE_R, HOUSE_X, MTN_L, MTN_R, PEAK_X, ROPE_L, ROPE_R, SHOOTER_X, TARGET_R, TARGET_X, W, surfaceY,
-  type BossLook, type LiveShot, type Mode,
+  BOOTH_BOX, BOOTH_X, MODES, isMiniMode,
+  type BossLook, type LiveShot, type MiniMode, type Mode,
 } from '@/lib/playground'
 
 export type DodgeView = { shots: LiveShot[]; survived: number | null } // survived = 내가 버틴 ms(주차장 밖이면 null)
@@ -36,6 +37,7 @@ export function StageArt({ mode }: { mode: Mode }) {
       {mode === 'archery' && <RooftopArt />}
       {mode === 'curling' && <CurlingArt />}
       {mode === 'rope' && <PlazaArt />}
+      {isMiniMode(mode) && <BoothArt mode={mode} />}
       <Home />
     </svg>
   )
@@ -140,6 +142,32 @@ function ParkingArt() {
       <rect x={ARENA_R + 2} y={GY - 120} width={4} height={94} fill="#FACC15" />
       <text x={(ARENA_L + ARENA_R) / 2} y={H - 8} textAnchor="middle" fontSize="11" fontWeight="700" fill="#F8FAFC">🅿️ 회사 주차장 — 20초 버티기</text>
       <Flag x={PEAK_X + 48} y={GY} label="칼퇴선" />
+    </>
+  )
+}
+
+// 미니게임 날 — 무대 가운데 부스(여기서 Space → 미니게임 창). 부스 모양만 날마다 다르다
+const BOOTH_LOOK: Record<MiniMode, { body: string; top: string; prop: string }> = {
+  clock: { body: '#0F172A', top: '#F59E0B', prop: '🕕' },
+  nunchi: { body: '#475569', top: '#1E293B', prop: '👀' },
+  slot: { body: '#B91C1C', top: '#F59E0B', prop: '🎰' },
+  coffee: { body: '#78350F', top: '#451A03', prop: '☕' },
+  hilo: { body: '#166534', top: '#14532D', prop: '🃏' },
+  geo: { body: '#1D4ED8', top: '#1E3A8A', prop: '🌍' },
+}
+function BoothArt({ mode }: { mode: MiniMode }) {
+  const l = BOOTH_LOOK[mode]
+  const m = MODES[mode]
+  const top = GY - 118
+  return (
+    <>
+      <rect x={BOOTH_X - BOOTH_BOX} y={GY - 26} width={BOOTH_BOX * 2} height={30} fill="rgba(250,204,21,0.22)" stroke="#FACC15" strokeDasharray="5 4" />
+      <rect x={BOOTH_X - 44} y={top} width={88} height={92} rx={12} fill={l.body} stroke="#0F172A" strokeOpacity="0.4" />
+      <rect x={BOOTH_X - 52} y={top - 14} width={104} height={20} rx={6} fill={l.top} />
+      <text x={BOOTH_X} y={top - 0} textAnchor="middle" fontSize="11" fontWeight="800" fill="#fff">{m.name}</text>
+      <text x={BOOTH_X} y={top + 62} textAnchor="middle" fontSize="40">{l.prop}</text>
+      <text x={BOOTH_X} y={GY + 22} textAnchor="middle" fontSize="10" fontWeight="800" fill="#FEF9C3">Space = 시작</text>
+      <text x={(BOOTH_X + MTN_R) / 2 + 40} y={H - 8} textAnchor="middle" fontSize="11" fontWeight="700" fill="#F8FAFC">{m.place} — {m.emoji} {m.name} 성공하면 칼퇴</text>
     </>
   )
 }

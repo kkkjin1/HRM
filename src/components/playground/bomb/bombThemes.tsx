@@ -178,12 +178,93 @@ const Carousel: Sprite = () => box(<>
   <circle cx={22} cy={4} r={2.2} fill="#fff1a8" />
 </>)
 
+// ── 큰 맵(2026-11-30) ─────────────────────────────────────────────
+// 🚢 큰 배 — 갑판(나무 바닥), 선실 벽·돛대·나무통, 테두리는 바다
+const Cabin: Sprite = () => box(<>
+  <rect x={2} y={8} width={40} height={40} rx={6} fill="#8a5a34" />
+  <rect x={2} y={2} width={40} height={38} rx={6} fill="#b07a4a" />
+  <path d="M2 14 H42 M2 26 H42" stroke="#94643b" strokeWidth={2} />
+  <circle cx={22} cy={20} r={6} fill="#cfeaf7" stroke="#6b4426" strokeWidth={2.5} />
+</>)
+const Mast: Sprite = () => box(<>
+  <rect x={19} y={2} width={6} height={46} rx={2} fill="#7a4e2c" />
+  <path d="M25 6 Q42 16 25 30 Z" fill="#fdf7ea" stroke="#d9cdb3" strokeWidth={1.5} />
+  <path d="M19 10 Q6 18 19 28 Z" fill="#fdf7ea" stroke="#d9cdb3" strokeWidth={1.5} />
+  <ellipse cx={22} cy={46} rx={9} ry={3} fill="#6b4426" opacity={0.35} />
+</>)
+const Barrel: Sprite = () => box(<>
+  <ellipse cx={22} cy={44} rx={16} ry={5} fill="#7a4e2c" />
+  <rect x={6} y={10} width={32} height={34} rx={8} fill="#c98a45" />
+  <path d="M6 18 H38 M6 36 H38" stroke="#6b4426" strokeWidth={3} />
+  <ellipse cx={22} cy={10} rx={16} ry={5} fill="#e0a45e" stroke="#8a5a34" strokeWidth={2} />
+</>)
+// 🌀 미로 — 키 큰 생울타리, 돌기둥, 낙엽 더미
+const TallHedge: Sprite = () => box(<>
+  <rect x={0} y={8} width={44} height={42} rx={4} fill="#2f6b3c" />
+  <rect x={0} y={1} width={44} height={40} rx={6} fill="#3f8a4e" />
+  <path d="M4 10 q4 -4 8 0 q4 -4 8 0 q4 -4 8 0 q4 -4 8 0 q4 -4 8 0" stroke="#5aa868" strokeWidth={3} fill="none" />
+  <circle cx={14} cy={26} r={3} fill="#5aa868" /><circle cx={32} cy={20} r={2.5} fill="#5aa868" />
+</>)
+const LeafPile: Sprite = () => box(<>
+  <ellipse cx={22} cy={42} rx={19} ry={6} fill="#b97a2e" />
+  <path d="M5 40 Q8 18 22 14 Q36 18 39 40 Z" fill="#e8a43c" />
+  <path d="M12 30 l6 -4 M24 24 l5 3 M18 36 l7 -2" stroke="#c9802a" strokeWidth={2.5} strokeLinecap="round" />
+</>)
+// 🏙 번화가 — 건물(창문), 가로수, 꼬깔콘 상자
+const Building: Sprite = () => box(<>
+  <rect x={2} y={8} width={40} height={40} rx={4} fill="#5b6b80" />
+  <rect x={2} y={2} width={40} height={38} rx={4} fill="#7d8ea6" />
+  {[0, 1, 2].map(r => [0, 1, 2].map(c => <rect key={`${r}${c}`} x={7 + c * 11} y={7 + r * 10} width={8} height={6} rx={1} fill={(r + c) % 3 === 0 ? '#ffe48a' : '#c9d6e8'} />))}
+</>)
+const StreetTree: Sprite = () => box(<>
+  <rect x={19} y={30} width={6} height={18} rx={2} fill="#7a5a3a" />
+  <circle cx={22} cy={20} r={15} fill="#5fa65a" />
+  <circle cx={16} cy={16} r={6} fill="#79bf72" />
+  <rect x={10} y={44} width={24} height={4} rx={2} fill="#8a96a8" />
+</>)
+const Cone: Sprite = () => box(<>
+  <rect x={6} y={40} width={32} height={7} rx={2} fill="#3b4250" />
+  <path d="M15 40 L20 8 H24 L29 40 Z" fill="#ff7a3a" />
+  <path d="M17.5 28 H26.5 M19 18 H25" stroke="#fff" strokeWidth={4} />
+</>)
+// 🏢 사무실 — 칸막이, 책상(모니터), 서류 상자
+const Partition: Sprite = () => box(<>
+  <rect x={2} y={8} width={40} height={40} rx={4} fill="#9aa7b6" />
+  <rect x={2} y={2} width={40} height={38} rx={4} fill="#c7d1dc" />
+  <rect x={6} y={6} width={32} height={30} rx={3} fill="#b3c0ce" />
+  <path d="M10 14 H34 M10 22 H28" stroke="#9aa7b6" strokeWidth={2} strokeLinecap="round" />
+</>)
+const Desk: Sprite = () => box(<>
+  <rect x={2} y={22} width={40} height={24} rx={4} fill="#a87b52" />
+  <rect x={2} y={18} width={40} height={10} rx={3} fill="#c9976a" />
+  <rect x={11} y={4} width={22} height={15} rx={2} fill="#2b3442" />
+  <rect x={13} y={6} width={18} height={11} rx={1} fill="#6fc3e8" />
+  <rect x={20} y={19} width={4} height={3} fill="#2b3442" />
+  <circle cx={37} cy={13} r={4} fill="#5fa65a" /><rect x={35} y={16} width={4} height={4} fill="#c96a3a" />
+</>)
+const OfficeWall: Sprite = () => box(<>
+  <rect x={0} y={8} width={44} height={42} rx={3} fill="#c4ccd6" />
+  <rect x={0} y={2} width={44} height={40} rx={4} fill="#eef2f6" />
+  <rect x={8} y={8} width={28} height={18} rx={2} fill="#bfe0f2" stroke="#9fb0c2" strokeWidth={2} />
+</>)
+const PaperBox: Sprite = () => box(<>
+  <rect x={4} y={12} width={36} height={35} rx={3} fill="#c99a5e" />
+  <rect x={4} y={8} width={36} height={10} rx={2} fill="#ddb276" />
+  <rect x={10} y={2} width={22} height={9} rx={1} fill="#fbfbf7" stroke="#cfd5dc" strokeWidth={1.5} />
+  <rect x={14} y={24} width={16} height={8} rx={1} fill="#f3e4c8" />
+</>)
+
 export const THEMES: Record<MapId, BombTheme> = {
   forest: { floor: ['#bde8a6', '#b1e199'], frame: 'rgba(60,90,40,.25)', wall: Stone, wall2: Tree, border: Hedge, block: Crate },
   snow: { floor: ['#eef6ff', '#e1edfa'], frame: 'rgba(60,100,150,.25)', wall: IceBlock, wall2: SnowPine, border: Pine, block: SnowMound },
   candy: { floor: ['#ffe8f1', '#ffdbea'], frame: 'rgba(200,90,130,.25)', wall: Peppermint, wall2: Lollipop, border: Choco, block: Cake },
   beach: { floor: ['#fbe9bd', '#f6dea8'], frame: 'rgba(160,120,50,.25)', wall: Rock, wall2: Palm, border: Sea, block: SandCastle },
   park: { floor: ['#33456a', '#2d3e60'], frame: 'rgba(15,25,50,.45)', wall: Lamp, wall2: Carousel, border: Fence, block: GiftBox, dark: true },
+  ship: { floor: ['#e7c79c', '#dfbc8e'], frame: 'rgba(30,90,140,.3)', wall: Cabin, wall2: Mast, border: Sea, block: Barrel },
+  bigpark: { floor: ['#33456a', '#2d3e60'], frame: 'rgba(15,25,50,.45)', wall: Lamp, wall2: Carousel, border: Fence, block: GiftBox, dark: true },
+  maze: { floor: ['#dbe9c6', '#d0e1b9'], frame: 'rgba(40,80,40,.3)', wall: TallHedge, wall2: Stone, border: Hedge, block: LeafPile },
+  downtown: { floor: ['#c9ced6', '#bfc5ce'], frame: 'rgba(40,50,70,.3)', wall: Building, wall2: StreetTree, border: Building, block: Cone },
+  office: { floor: ['#e3e9f0', '#d9e1ea'], frame: 'rgba(60,70,90,.25)', wall: Partition, wall2: Desk, border: OfficeWall, block: PaperBox },
 }
 
 // 얼음 칸 (바닥 위)

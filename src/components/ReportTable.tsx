@@ -11,7 +11,7 @@ import type { Member } from '@/lib/members'
 import type { WorkReportState } from '@/lib/useWorkReport'
 import type { FieldLock, PreviewSource } from '@/lib/useFieldLocks'
 import { ownerIdsOf, REPORT_TEXT_MAX, REPORT_TITLE_MAX, type OpenAction, type ReportField, type ReportItem } from '@/lib/workReport'
-import { dashToBullet } from '@/lib/dashBullet'
+import { bulletTab, dashToBullet } from '@/lib/dashBullet'
 
 // 이번 회의의 결정사항/액션아이템 중 표의 행에서 등록한 것(page의 meetingItems에서 report_item_id로 거름).
 export type LinkedMeetingItem = {
@@ -192,6 +192,19 @@ function ReportCell({ wr, locks, itemId, field, placeholder, pending, readOnly, 
         onChange={e => {
           if (readOnly || lock || !locks.acquire(lockField)) return
           const text = dashToBullet(e.target).slice(0, REPORT_TEXT_MAX)
+          wr.change(itemId, field, text)
+          locks.preview(lockField, text)
+        }}
+        onKeyDown={e => {
+          // 블릿 줄에서만 Tab = 2단계 ◦ / Shift+Tab = 1단계(표 칸 이동으로 안 올라가게). 그 밖의 줄은 평소처럼 칸 이동.
+          if (e.key !== 'Tab' || e.nativeEvent.isComposing || pending || readOnly || lock) return
+          const el = e.currentTarget
+          const before = el.value
+          const next = bulletTab(el, e.shiftKey)
+          if (next === null) return
+          e.preventDefault(); e.stopPropagation()
+          if (next === before || !locks.acquire(lockField)) return
+          const text = next.slice(0, REPORT_TEXT_MAX)
           wr.change(itemId, field, text)
           locks.preview(lockField, text)
         }}

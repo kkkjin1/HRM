@@ -23,11 +23,13 @@ const BH = 136 // 건물 높이
 const ROW_FLOOR = { 1: 168, 2: 360 } as const // 건물이 서 있는 선(화면 y)
 const STREET = { 1: [174, 214], 2: [366, 408] } as const // 걷는 길(발 위치 y 범위)
 const COLS = [108, 324, 540, 756, 972] // 윗줄 5칸(건물 사이 골목으로 앞뒤 길을 오감)
-const COLS2 = [216, 432, 648, 864] // 아랫줄 4칸은 가운데로 모음(윗줄 골목과 같은 x)
+// 2026-11-29 ⚽ 축구장 끔(이용 없음 — PK 4번·11/20 이후 0). 코드·DB는 그대로, true로 바꾸면 다시 4채
+export const SOCCER_ON = false
+const COLS2 = SOCCER_ON ? [216, 432, 648, 864] : [324, 540, 756] // 아랫줄은 가운데로 모음(윗줄 골목과 같은 x)
 const SPEED = 190
 const DEPTH_SPEED = 110
 const REACH = BW / 2 - 6
-export const PLAZA_SPOTS: { key: PlazaSpotKey; row: 1 | 2; x: number; emoji: string; name: string; color: string; act: string }[] = [
+const ALL_SPOTS: { key: PlazaSpotKey; row: 1 | 2; x: number; emoji: string; name: string; color: string; act: string }[] = [
   { key: 'commute', row: 1, x: COLS[0], emoji: '🏢', name: '퇴근길', color: '#334155', act: '퇴근길 들어가기' },
   { key: 'race', row: 1, x: COLS[1], emoji: '🏎', name: '레이싱', color: '#DC2626', act: '레이싱' },
   { key: 'garage', row: 1, x: COLS[2], emoji: '🚗', name: '내 차고', color: '#D97706', act: '내 차 꾸미기' },
@@ -36,8 +38,9 @@ export const PLAZA_SPOTS: { key: PlazaSpotKey; row: 1 | 2; x: number; emoji: str
   { key: 'fort', row: 2, x: COLS2[0], emoji: '💥', name: '포격전', color: '#EA580C', act: '포격전 하기' },
   { key: 'bomb', row: 2, x: COLS2[1], emoji: '🧨', name: '폭탄 놀이터', color: '#F2734F', act: '폭탄 놀이터' },
   { key: 'baseball', row: 2, x: COLS2[2], emoji: '⚾', name: '야구장', color: '#B91C1C', act: '비거리 야구' },
-  { key: 'soccer', row: 2, x: COLS2[3], emoji: '⚽', name: '축구장', color: '#16A34A', act: 'PK · 미니 축구' },
+  { key: 'soccer', row: 2, x: COLS2[3] ?? 0, emoji: '⚽', name: '축구장', color: '#16A34A', act: 'PK · 미니 축구' },
 ]
+export const PLAZA_SPOTS = ALL_SPOTS.filter(s => SOCCER_ON || s.key !== 'soccer')
 const WHERE_SPOT: Record<Exclude<PlazaWhere, 'plaza'>, PlazaSpotKey> = { commute: 'commute', race: 'race', garage: 'garage', duel: 'duel', fort: 'fort', bomb: 'bomb', soccer: 'soccer', baseball: 'baseball', brawl: 'brawl' }
 const STREET1_TOP = STREET[1][0]
 const footY = (z: number) => STREET1_TOP + z

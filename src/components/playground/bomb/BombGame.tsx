@@ -12,7 +12,7 @@ import type { CritterLook } from './Critter'
 import { cpuLook, fallbackLook } from '@/lib/bombLook'
 import type { BombWire } from '@/lib/bombNet'
 import { useBombNet } from '@/lib/useBombNet'
-import { MAPS, boardSize, type MapId } from '@/lib/bomb'
+import { MAPS, VIEW_COLS, VIEW_ROWS, boardSize, isBigMap, type MapId } from '@/lib/bomb'
 import { TILE } from './bombThemes'
 import { getServerOffset } from '@/lib/serverClock'
 import type { BbSession } from '@/lib/useBombRooms'
@@ -53,7 +53,8 @@ export default function BombGame(props: {
   useEffect(() => { void getServerOffset().then(setOffset) }, [])
 
   // 화면에 맞춰 줄이기 (판 + 위아래 글줄)
-  const [cols, rows] = boardSize('versus', ses.players.length)
+  // 큰 맵은 카메라 창(VIEW_COLS×VIEW_ROWS)만 보인다
+  const [cols, rows] = isBigMap(ses.map) ? [VIEW_COLS, VIEW_ROWS] : boardSize('versus', ses.players.length)
   const boxW = cols * TILE + 40
   const { ref: boxRef, scale, h: boxH } = useFitBox(boxW, rows * TILE + 150)
 

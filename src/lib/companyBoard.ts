@@ -1,0 +1,265 @@
+// 🎲 회사 한 바퀴 — 팀 전체가 같이 하는 비동기 턴제 보드게임(2026-11-30, 홈 "한 판" 카드의 🎯 한 발 자리).
+// 장르(주사위로 돌며 칸을 사고 통행료 받기)만 같고, 판·칸·카드·이름은 이 회사 테마로 새로 만들었다.
+// 순수 로직만 — 저장(Supabase)·화면은 따로. 상태는 JSON 그대로 저장할 수 있게 평범한 객체로.
+//
+// 규칙 요약
+// - 24칸 한 바퀴(모서리 4: 출발·야근·연차·출장 / 결재 카드 4 / 사내 장소 16 = 8구역×2칸)
+// - 내 차례: 주사위 2개 굴리기 → 이동 → 칸 효과. 빈 장소면 살지 말지, 내 장소면 꾸미기(통행료↑), 남의 장소면 통행료
+// - 출발을 지나면 월급 +200. 같은 구역 2칸을 다 가지면 통행료 2배
+// - 누군가 3바퀴를 다 돌면 그 자리에서 판 끝 → 자산(현금 + 장소 값) 1위 우승. 돈이 모자라면 파산(그 사람만 빠짐)
+// - 차례가 평일 근무시간 기준 4시간 넘게 멈추면 누구 화면에서든 자동으로 굴려 준다(사지는 않음)
+
+export const START_CASH = 1500
+export const SALARY = 200
+export const LAPS = 3
+export const AUTO_MS = 4 * 3600_000 // 근무시간 기준
+export const MAX_LEVEL = 2
+export const LOG_MAX = 40
+
+export type TileKind = 'start' | 'night' | 'vacation' | 'trip' | 'card' | 'place'
+export type Tile = { kind: TileKind; name: string; emoji: string; group?: number; price?: number }
+
+// 구역 색(8구역) — 보라 없음
+export const GROUP_COLORS = ['#F59E0B', '#EF4444', '#10B981', '#3B82F6', '#EC4899', '#14B8A6', '#F97316', '#64748B']
+export const GROUP_NAMES = ['1층', '회의실', '휴게', '복지', '개발', '디자인', '영업', '임원']
+
+const P = (name: string, emoji: string, group: number, price: number): Tile => ({ kind: 'place', name, emoji, group, price })
+export const TILES: Tile[] = [
+  { kind: 'start', name: '출근', emoji: '🏁' },
+  P('로비', '🛋', 0, 100), P('탕비실', '☕', 0, 120),
+  { kind: 'card', name: '결재 카드', emoji: '📋' },
+  P('소회의실', '🪑', 1, 140), P('대회의실', '📊', 1, 160),
+  { kind: 'night', name: '야근', emoji: '🌙' },
+  P('라운지', '🛋️', 2, 180), P('옥상정원', '🌿', 2, 200),
+  { kind: 'card', name: '결재 카드', emoji: '📋' },
+  P('사내 카페', '🧋', 3, 220), P('헬스장', '🏋', 3, 240),
+  { kind: 'vacation', name: '연차', emoji: '🏖' },
+  P('서버실', '🖥', 4, 260), P('개발팀', '💻', 4, 280),
+  { kind: 'card', name: '결재 카드', emoji: '📋' },
+  P('디자인실', '🎨', 5, 300), P('스튜디오', '📷', 5, 320),
+  { kind: 'trip', name: '출장', emoji: '🛫' },
+  P('영업팀', '🤝', 6, 340), P('전시장', '🏟', 6, 360),
+  { kind: 'card', name: '결재 카드', emoji: '📋' },
+  P('비서실', '📞', 7, 380), P('임원실', '👔', 7, 400),
+]
+export const N_TILES = TILES.length // 24
+export const NIGHT = 6
+export const VACATION = 12
+export const TRIP = 18
+
+// 통행료: 꾸민 단계(0~2)에 따라, 같은 구역 독점이면 2배
+export const tollOf = (price: number, level: number, monopoly: boolean) => Math.round(price * [0.3, 0.7, 1.2][level] / 10) * 10 * (monopoly ? 2 : 1)
+// 칸 위험도 3단계(값 구간) — 0 약함(100~200) · 1 중간(220~320) · 2 위험(340~400)
+export const tierOf = (price: number) => (price <= 200 ? 0 : price <= 320 ? 1 : 2)
+export const lastPay = (s: BoardState) => { for (let i = s.log.length - 1; i >= 0; i--) if (s.log[i].pay) return s.log[i]; return null }
+export const upgradeCost = (price: number) => Math.round(price * 0.5 / 10) * 10
+
+export type BPlayer = { id: string; pos: number; cash: number; laps: number; skip: number; out: boolean; pass: number } // pass = 통행료 면제권 수
+export type Owner = { id: string; lv: number }
+export type Phase = 'roll' | 'buy' | 'trip' | 'over'
+export type Pay = { from: string; to: string; amount: number; tile: number }
+export type LogLine = { t: number; text: string; pay?: Pay } // pay = 통행료(누가 누구에게 얼마) — 화면이 크게 보여 준다
+export type BoardState = {
+  players: BPlayer[]
+  turn: number // players 인덱스
+  owners: Record<number, Owner>
+  phase: Phase
+  dice: [number, number] | null
+  turnSince: number // 이번 차례 시작 시각(ms) — 자동 굴림 기준
+  log: LogLine[]
+  winner: string | null
+  round: number // 지금까지 굴린 횟수(통계)
+}
+
+export function newBoard(ids: string[], now: number): BoardState {
+  return {
+    players: ids.map(id => ({ id, pos: 0, cash: START_CASH, laps: 0, skip: 0, out: false, pass: 0 })),
+    turn: 0, owners: {}, phase: 'roll', dice: null, turnSince: now, log: [{ t: now, text: '🎲 새 판 시작! 출근 칸에서 출발' }], winner: null, round: 0,
+  }
+}
+
+const clone = (s: BoardState): BoardState => JSON.parse(JSON.stringify(s))
+const say = (s: BoardState, now: number, text: string, pay?: Pay) => { s.log = [...s.log, pay ? { t: now, text, pay } : { t: now, text }].slice(-LOG_MAX) }
+export const current = (s: BoardState) => s.players[s.turn]
+export const monopoly = (s: BoardState, group: number, id: string) =>
+  TILES.every((t, i) => t.group !== group || s.owners[i]?.id === id)
+export function assets(s: BoardState, id: string) {
+  const p = s.players.find(x => x.id === id)
+  if (!p || p.out) return 0
+  let v = p.cash
+  for (const [k, o] of Object.entries(s.owners)) if (o.id === id) { const t = TILES[Number(k)]; v += (t.price ?? 0) + o.lv * upgradeCost(t.price ?? 0) }
+  return v
+}
+
+// ── 결재 카드 ───────────────────────────────────────────────────
+export type Card = { text: string; emoji: string; apply: (s: BoardState, p: BPlayer, now: number, name: (id: string) => string) => void }
+export const CARDS: Card[] = [
+  { emoji: '👏', text: '팀장님 칭찬 — 보너스 +200', apply: (s, p) => { p.cash += 200 } },
+  { emoji: '💰', text: '분기 성과급 +150', apply: (s, p) => { p.cash += 150 } },
+  { emoji: '🍻', text: '회식비 내가 계산 −120', apply: (s, p) => { p.cash -= 120 } },
+  { emoji: '💻', text: '노트북 커피 엎음, 수리비 −150', apply: (s, p) => { p.cash -= 150 } },
+  { emoji: '🎂', text: '내 생일 — 모두에게 50씩 받기', apply: (s, p) => { for (const q of s.players) if (q !== p && !q.out) { q.cash -= 50; p.cash += 50 } } },
+  { emoji: '☕', text: '커피 쏘기 — 모두에게 50씩 주기', apply: (s, p) => { for (const q of s.players) if (q !== p && !q.out) { q.cash += 50; p.cash -= 50 } } },
+  { emoji: '🎫', text: '통행료 면제권 1장', apply: (s, p) => { p.pass += 1 } },
+  { emoji: '📄', text: '보고서 반려 — 3칸 뒤로', apply: (s, p, now, name) => { moveTo(s, p, (p.pos - 3 + N_TILES) % N_TILES, now, name, false) } },
+  { emoji: '🚀', text: '일이 술술 — 3칸 앞으로', apply: (s, p, now, name) => { moveSteps(s, p, 3, now, name) } },
+  { emoji: '🌙', text: '갑자기 야근 — 야근 칸으로', apply: (s, p, now, name) => { moveTo(s, p, NIGHT, now, name, false) } },
+  { emoji: '🛫', text: '급 출장 — 출장 칸으로', apply: (s, p, now, name) => { moveSteps(s, p, (TRIP - p.pos + N_TILES) % N_TILES || N_TILES, now, name) } },
+  { emoji: '🏁', text: '조기 출근 — 출근 칸으로(월급 받음)', apply: (s, p, now, name) => { moveSteps(s, p, (N_TILES - p.pos) % N_TILES || N_TILES, now, name) } },
+]
+
+// ── 이동·칸 효과 ────────────────────────────────────────────────
+// 앞으로 n칸(출근을 지나면 월급·바퀴 +1) 후 도착 칸 효과
+function moveSteps(s: BoardState, p: BPlayer, n: number, now: number, name: (id: string) => string) {
+  const to = (p.pos + n) % N_TILES
+  if (p.pos + n >= N_TILES) {
+    p.laps += 1
+    p.cash += SALARY
+    say(s, now, `🏁 ${name(p.id)} 한 바퀴! 월급 +${SALARY} (${p.laps}/${LAPS}바퀴)`)
+  }
+  p.pos = to
+  if (p.laps >= LAPS) { finish(s, now, name); return }
+  land(s, p, now, name)
+}
+// 그 칸으로 바로(뒤로 가기·야근 보내기 — 월급 없음)
+function moveTo(s: BoardState, p: BPlayer, to: number, now: number, name: (id: string) => string, effect = true) {
+  p.pos = to
+  if (to === NIGHT) { p.skip = 1; say(s, now, `🌙 ${name(p.id)} 야근 — 다음 차례 한 번 쉼`); return }
+  if (effect) land(s, p, now, name)
+  else if (TILES[to].kind === 'place') land(s, p, now, name)
+}
+function land(s: BoardState, p: BPlayer, now: number, name: (id: string) => string) {
+  const t = TILES[p.pos]
+  switch (t.kind) {
+    case 'start': return
+    case 'night': p.skip = 1; say(s, now, `🌙 ${name(p.id)} 야근 — 다음 차례 한 번 쉼`); return
+    case 'vacation': p.skip = 1; p.pass += 1; say(s, now, `🏖 ${name(p.id)} 연차 — 한 번 쉬고 통행료 면제권 +1`); return
+    case 'trip': s.phase = 'trip'; say(s, now, `🛫 ${name(p.id)} 출장 — 가고 싶은 칸을 고르세요`); return
+    case 'card': {
+      const c = CARDS[Math.floor(cardRnd(s, p) * CARDS.length)]
+      say(s, now, `📋 ${name(p.id)} 결재 카드: ${c.emoji} ${c.text}`)
+      c.apply(s, p, now, name)
+      settle(s, p, now, name)
+      return
+    }
+    case 'place': {
+      const o = s.owners[p.pos]
+      if (!o) { if (p.cash >= (t.price ?? 0)) s.phase = 'buy'; return }
+      if (o.id === p.id) { if (o.lv < MAX_LEVEL && p.cash >= upgradeCost(t.price!)) s.phase = 'buy'; return }
+      const owner = s.players.find(x => x.id === o.id)
+      if (!owner || owner.out) return
+      if (p.pass > 0) { p.pass -= 1; say(s, now, `🎫 ${name(p.id)} 면제권으로 ${name(o.id)}의 ${t.name} 통행료 면제`); return }
+      const fee = tollOf(t.price!, o.lv, monopoly(s, t.group!, o.id))
+      const paid = Math.min(fee, Math.max(0, p.cash))
+      p.cash -= fee
+      owner.cash += paid
+      say(s, now, `💸 ${name(p.id)} → ${name(o.id)}의 ${t.emoji} ${t.name} 통행료 ${fee}`, { from: p.id, to: o.id, amount: fee, tile: p.pos })
+      settle(s, p, now, name)
+      return
+    }
+  }
+}
+// 카드 뽑기용 고정 난수(같은 상태면 같은 카드 — 저장 충돌 시 재계산해도 결과가 같게)
+function cardRnd(s: BoardState, p: BPlayer) {
+  let h = 2166136261
+  for (const c of `${s.round}#${p.id}#${p.pos}`) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) }
+  return ((h >>> 0) % 10000) / 10000
+}
+// 돈이 마이너스면 파산 — 장소는 다시 빈 칸으로
+function settle(s: BoardState, p: BPlayer, now: number, name: (id: string) => string) {
+  if (p.cash >= 0 || p.out) return
+  p.out = true
+  for (const [k, o] of Object.entries(s.owners)) if (o.id === p.id) delete s.owners[Number(k)]
+  say(s, now, `💥 ${name(p.id)} 파산… 장소가 모두 빈 칸이 됐어요`)
+  if (s.players.filter(x => !x.out).length <= 1) finish(s, now, name)
+}
+function finish(s: BoardState, now: number, name: (id: string) => string) {
+  if (s.phase === 'over') return
+  s.phase = 'over'
+  const alive = s.players.filter(x => !x.out)
+  const best = [...alive].sort((a, b) => assets(s, b.id) - assets(s, a.id))[0]
+  s.winner = best?.id ?? null
+  say(s, now, `🏆 판 끝! 우승 ${best ? name(best.id) : '-'} (자산 ${best ? assets(s, best.id).toLocaleString('ko-KR') : 0})`)
+}
+function nextTurn(s: BoardState, now: number, name: (id: string) => string) {
+  if (s.phase === 'over') return
+  s.phase = 'roll'
+  s.dice = null
+  for (let k = 0; k < s.players.length; k++) {
+    s.turn = (s.turn + 1) % s.players.length
+    const p = s.players[s.turn]
+    if (p.out) continue
+    if (p.skip > 0) { p.skip -= 1; say(s, now, `😴 ${name(p.id)} 이번 차례는 쉼`); continue }
+    break
+  }
+  s.turnSince = now
+}
+
+// ── 행동(내 차례에만) — 모두 새 상태를 돌려준다(원본 불변) ─────────────
+export type Action = { kind: 'roll'; d1: number; d2: number } | { kind: 'buy' } | { kind: 'pass' } | { kind: 'trip'; to: number }
+export function canAct(s: BoardState, id: string) { return s.phase !== 'over' && current(s)?.id === id }
+export function act(prev: BoardState, id: string, a: Action, now: number, name: (id: string) => string = x => x): BoardState {
+  if (!canAct(prev, id)) return prev
+  const s = clone(prev)
+  const p = current(s)
+  if (a.kind === 'roll' && s.phase === 'roll') {
+    s.dice = [a.d1, a.d2]
+    s.round += 1
+    say(s, now, `🎲 ${name(p.id)} ${a.d1}+${a.d2} = ${a.d1 + a.d2}`)
+    moveSteps(s, p, a.d1 + a.d2, now, name)
+    if (s.phase === 'roll') nextTurn(s, now, name) // 살 것·고를 것 없으면 바로 다음 사람
+    return s
+  }
+  if (a.kind === 'buy' && s.phase === 'buy') {
+    const t = TILES[p.pos], o = s.owners[p.pos]
+    if (!o && p.cash >= t.price!) { p.cash -= t.price!; s.owners[p.pos] = { id: p.id, lv: 0 }; say(s, now, `🏷 ${name(p.id)} ${t.emoji} ${t.name} 구입 (${t.price})`) }
+    else if (o?.id === p.id && o.lv < MAX_LEVEL && p.cash >= upgradeCost(t.price!)) { p.cash -= upgradeCost(t.price!); o.lv += 1; say(s, now, `✨ ${name(p.id)} ${t.name} 꾸미기 ${o.lv}단계 (통행료↑)`) }
+    nextTurn(s, now, name)
+    return s
+  }
+  if (a.kind === 'pass' && (s.phase === 'buy' || s.phase === 'trip')) {
+    nextTurn(s, now, name)
+    return s
+  }
+  if (a.kind === 'trip' && s.phase === 'trip' && a.to >= 0 && a.to < N_TILES && a.to !== TRIP) {
+    s.phase = 'roll'
+    const steps = (a.to - p.pos + N_TILES) % N_TILES
+    say(s, now, `🛫 ${name(p.id)} ${TILES[a.to].emoji} ${TILES[a.to].name}(으)로 출장`)
+    moveSteps(s, p, steps, now, name)
+    if (s.phase === 'roll') nextTurn(s, now, name)
+    return s
+  }
+  return prev
+}
+
+// ── 자동 진행(차례가 근무시간 기준 4시간 넘게 멈췄을 때 — 누구 화면에서든) ──
+// 평일 09~18시(한국 시각)만 센다
+export function workMsBetween(a: number, b: number) {
+  if (b <= a) return 0
+  let ms = 0
+  const KST = 9 * 3600_000
+  let t = a
+  while (t < b) {
+    const d = new Date(t + KST)
+    const day = d.getUTCDay()
+    const dayStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - KST
+    const ws = dayStart + 9 * 3600_000, we = dayStart + 18 * 3600_000
+    if (day !== 0 && day !== 6) ms += Math.max(0, Math.min(b, we) - Math.max(t, ws))
+    t = dayStart + 24 * 3600_000
+  }
+  return ms
+}
+export const isStale = (s: BoardState, now: number) => s.phase !== 'over' && workMsBetween(s.turnSince, now) >= AUTO_MS
+// 멈춘 사람 대신: 굴릴 차례면 굴리고, 살지 고르는 중이면 넘기고, 출장이면 출근 칸 직전(23)으로
+export function autoAct(prev: BoardState, now: number, rnd: () => number, name: (id: string) => string = x => x): BoardState {
+  if (!isStale(prev, now)) return prev
+  const p = current(prev)
+  let s = prev
+  if (s.phase === 'roll') s = act(s, p.id, { kind: 'roll', d1: 1 + Math.floor(rnd() * 6), d2: 1 + Math.floor(rnd() * 6) }, now, name)
+  if (s.phase === 'buy' && current(s).id === p.id) s = act(s, p.id, { kind: 'pass' }, now, name)
+  if (s.phase === 'trip' && current(s).id === p.id) s = act(s, p.id, { kind: 'trip', to: 0 }, now, name)
+  if (s === prev) return prev
+  const c = clone(s)
+  say(c, now, `⏰ ${name(p.id)} 차례가 4시간 넘게 멈춰서 자동으로 진행했어요`)
+  return c
+}

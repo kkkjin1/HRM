@@ -47,5 +47,6 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon\\.ico|manifest\\.json|icons/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)'],
+  // geo/ = 도시 찍기 공개 지도 데이터(Natural Earth, 퍼블릭 도메인)만 둔다 — 로그인 검사 없이 정적 파일로
+  matcher: ['/((?!_next/static|_next/image|favicon\\.ico|manifest\\.json|icons/|geo/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)'],
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
+import { MODE_POOL,
   CLIMB_SPEED, GRAB_REACH, GRAVITY, JUMP_V, MTN_L, PATROL_CYCLE_MS, PEAK_X,
   ANGLE_MAX, ANGLE_MIN, ARCH_LINE, BOW_H, DODGE_WAVE_MS, ROPE_CLEAR, ROPE_HALF_MS, ROPE_PERIOD_MS, TARGET_X,
   STONE_VMAX, STONE_X0, arrowPos, bossCatching, bossLook, curlScore, dodgeWave, grabTarget, hitBy, liveObstacles, modeOf, ropeBeat, ropeNeed, stoneStep,
@@ -83,7 +83,7 @@ describe('붙잡기', () => {
 
 describe('날짜별 방식', () => {
   it('날짜 → 퇴근길 랜덤 (전날과 안 겹침)', () => {
-    // 날짜 랜덤: 같은 날은 항상 같은 게임, 전날과 안 겹침, 후보 6개가 다 나온다
+    // 날짜 랜덤: 같은 날은 항상 같은 게임, 전날과 안 겹침, 후보(MODE_POOL)가 다 나온다
     const seen = new Set<Mode>()
     let prev: Mode | null = null
     for (let i = 0; i < 400; i++) {
@@ -94,7 +94,7 @@ describe('날짜별 방식', () => {
       prev = m
       seen.add(m)
     }
-    expect(seen.size).toBe(6)
+    expect(seen.size).toBe(MODE_POOL.length)
   })
 
   it('장애물(산사태)은 월요일 산에만 — 다른 퇴근길엔 없다', () => {

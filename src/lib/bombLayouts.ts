@@ -8,12 +8,14 @@
 //   'P' 순간이동 문 — 좌우 대칭 자리의 'P'와 짝   'Q' 순간이동 문 — 위아래 대칭 자리의 'Q'와 짝
 // 줄 수 = 판 세로 - 2, 글자 수 = (판 가로 - 1) / 2 (마지막 글자가 가운데 줄)
 
-import type { MapId } from './bomb'
+import type { BigMapId, MapId } from './bomb'
+
+type SmallMapId = Exclude<MapId, BigMapId>
 
 type Tpl = string[]
 
 // 17×13 (1:1·2:2·연습판) — 안쪽 15×11 → 반쪽 8글자 × 11줄
-const SMALL: Record<MapId, Tpl> = {
+const SMALL: Record<SmallMapId, Tpl> = {
   // 🌳 숲속 마을: 집(#) 덩어리 사이로 십자 길, 길가에 나무(T)
   forest: [
     '  ..B.. ',
@@ -87,7 +89,7 @@ const SMALL: Record<MapId, Tpl> = {
 }
 
 // 21×15 (3:3) — 안쪽 19×13 → 반쪽 10글자 × 13줄. 가운데 줄(6번)이 가운데 시작 자리.
-const BIG: Record<MapId, Tpl> = {
+const BIG: Record<SmallMapId, Tpl> = {
   forest: [
     '  ..B.T.. ',
     ' .T.##.T..',
@@ -165,9 +167,81 @@ const BIG: Record<MapId, Tpl> = {
   ],
 }
 
+// 31×21 큰 맵(2026-11-30) — 안쪽 29×19 → 반쪽 15글자 × 19줄. 위 10줄만 적고 아래 9줄은 위아래 대칭(vm)으로 채운다.
+// 배치는 이 놀이터용으로 새로 짰다(특정 게임 맵을 따라 그리지 않음).
+const vm = (top: Tpl): Tpl => [...top, ...top.slice(0, -1).reverse()]
+const HUGE: Record<BigMapId, Tpl> = {
+  // 🚢 큰 배: 왼쪽 배(팀 A)·오른쪽 배(팀 B), 가운데 바다(~) 7칸을 다리 세 줄(위·가운데·아래)로 건넌다. 돛대 T, 선실 #
+  ship: vm([
+    '  ..B..T..#~~~~',
+    ' T.##.B..B.~~~~',
+    '..B..T.B...~~~~',
+    '..B.....B..    ',
+    'B..##.T..#.~~~~',
+    '.T..B...B..~~~~',
+    '..B..###.B.~~~~',
+    'B..T.#T#...~~~~',
+    '.B..B...B..~~~~',
+    '   ..B..       ',
+  ]),
+  // 🎠 대형 놀이공원: 회전목마(T)·가로등(#) 사이 광장, 순간이동 문 — P(좌우 짝) 2쌍 · Q(위아래 짝) 1쌍
+  bigpark: vm([
+    '  ..B.. .B..  Q',
+    ' T.##..B..##.. ',
+    '..#..T.  .#..B.',
+    '.B#..#.B.T..#..',
+    '...##...B...B. ',
+    'B..P..##..T....',
+    ' .B.T....##..B ',
+    'B...#..B....#..',
+    '.T.B..#..T.B...',
+    '  P..B...B..   ',
+  ]),
+  // 🌀 미로: 벽(#)으로 얽힌 좁은 길, 상자는 적게
+  maze: vm([
+    '  .#...#...#...',
+    ' ##.#.###.#.#. ',
+    '...............',
+    '#.##.###.##.##.',
+    '...#...#...#...',
+    '.#.#.#.###.#.#.',
+    '.#...#.....#.# ',
+    '.####.#.##.#.##',
+    '...............',
+    '##.#.###.#.##  ',
+  ]),
+  // 🏙 번화가: 건물 블록(#) 사이 큰길(빈칸)과 골목, 가로등(T), 가운데 줄 지하철 문(P 좌우 짝)
+  downtown: vm([
+    '   .. ... .. . ',
+    '.##.##.##..##..',
+    '.##.##.##..##..',
+    '  . T  . T  .  ',
+    '.##..##..##.##.',
+    '.##..##..##.##.',
+    ' . T  .  T  .  ',
+    '.##.##..##.##..',
+    '.##.##..##.##..',
+    '   .   P   .   ',
+  ]),
+  // 🏢 사무실: 벽(#)으로 나뉜 회의실·책상 줄(T), 복도, 엘리베이터(Q 위아래 짝) — 맨 윗줄·아랫줄 가운데
+  office: vm([
+    '  ....#.......Q',
+    ' TT.T.#.TT.TT. ',
+    '......#........',
+    '###.###.###.#.#',
+    '....#.....#....',
+    '.TT.#.TT..#.TT.',
+    '....#.....#....',
+    '#.###.###.##.##',
+    '...............',
+    ' TT. TT.  .TT  ',
+  ]),
+}
+
 // 판 크기에 맞는 배치를 전체 크기 글자 지도로 펼친다(테두리 포함). 없으면 null(옛 격자 사용).
 export function layoutFor(map: MapId, cols: number, rows: number): string[] | null {
-  const tpl = cols === 17 && rows === 13 ? SMALL[map] : cols === 21 && rows === 15 ? BIG[map] : null
+  const big = (HUGE as Partial<Record<MapId, Tpl>>)[map]
+  const tpl = cols === 31 && rows === 21 ? big ?? null : big ? null : cols === 17 && rows === 13 ? SMALL[map as SmallMapId] : cols === 21 && rows === 15 ? BIG[map as SmallMapId] : null
   if (!tpl) return null
   const iw = cols - 2
   const half = (iw + 1) / 2

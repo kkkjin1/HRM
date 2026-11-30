@@ -21,18 +21,33 @@ export type Cell = 0 | 1 | 2 | 3
 export const isSolid = (c: number) => c === CELL_WALL || c === CELL_WATER
 
 // 맵 — 생김새는 화면(BombArena THEMES), 규칙 차이는 여기
-export type MapId = 'forest' | 'snow' | 'candy' | 'beach' | 'park'
+export type MapId = 'forest' | 'snow' | 'candy' | 'beach' | 'park' | BigMapId
+// 2026-11-30 큰 맵(31×21, 카메라가 나를 따라다님) — 배·놀이공원·미로·번화가·사무실. 배치는 bombLayouts HUGE
+export type BigMapId = 'ship' | 'bigpark' | 'maze' | 'downtown' | 'office'
 export const MAPS: Record<MapId, { name: string; emoji: string; help: string }> = {
   forest: { name: '숲속 놀이터', emoji: '🌳', help: '기본 맵' },
   snow: { name: '눈밭', emoji: '❄️', help: '얼음 칸 위에서는 쭉 빨라져요' },
   candy: { name: '과자 나라', emoji: '🍭', help: '상자마다 아이템이 잔뜩 · 처음부터 범위 2' },
   beach: { name: '해변', emoji: '🏖', help: '물웅덩이는 못 지나가고 불꽃도 막혀요' },
   park: { name: '밤 놀이공원', emoji: '🎡', help: '반짝이는 문에 들어가면 짝꿍 문으로 순간이동' },
+  ship: { name: '큰 배', emoji: '🚢', help: '큰 맵 · 바다를 사이에 둔 배 두 척, 다리 세 개로 건너가요' },
+  bigpark: { name: '대형 놀이공원', emoji: '🎠', help: '큰 맵 · 순간이동 문이 여기저기' },
+  maze: { name: '미로', emoji: '🌀', help: '큰 맵 · 좁은 길이 얽힌 미로, 몰아서 잡기' },
+  downtown: { name: '번화가', emoji: '🏙', help: '큰 맵 · 건물 사이 큰길과 골목, 가운데 지하철 문으로 순간이동' },
+  office: { name: '사무실', emoji: '🏢', help: '큰 맵 · 회의실·책상 줄, 엘리베이터(위↔아래 순간이동)' },
 }
-export const MAP_ORDER: MapId[] = ['forest', 'snow', 'candy', 'beach', 'park']
+export const SMALL_MAPS: MapId[] = ['forest', 'snow', 'candy', 'beach', 'park']
+export const BIG_MAPS: BigMapId[] = ['ship', 'bigpark', 'maze', 'downtown', 'office']
+export const isBigMap = (m: MapId): m is BigMapId => (BIG_MAPS as MapId[]).includes(m)
+export const MAP_ORDER: MapId[] = [...SMALL_MAPS, ...BIG_MAPS]
+// 큰 맵에서 한 화면에 보이는 칸 수(카메라 창)
+export const VIEW_COLS = 17
+export const VIEW_ROWS = 13
+export const BIG_SIZE: [number, number] = [31, 21]
 export const ICE_BOOST = 1.5
 // 인원별 판 크기 — 3:3은 넓게. (2026-11-18 맵 배치 도입 후 1:1·연습판도 17×13 — 옛 격자는 classic 옵션의 15×13)
-export function boardSize(mode: BombMode, n: number, classic = false): [number, number] {
+export function boardSize(mode: BombMode, n: number, classic = false, map?: MapId): [number, number] {
+  if (map && isBigMap(map) && !classic) return BIG_SIZE
   if (classic && (mode === 'practice' || n <= 2)) return [15, 13]
   if (n <= 4) return [17, 13]
   return [21, 15]
@@ -60,6 +75,7 @@ export const MAX_BOMBS = 8
 export const MAX_SPEED_LV = 6
 export const VERSUS_SEC = 180 // 팀전 제한 시간
 export const VERSUS_SEC_BIG = 240 // 3:3
+export const VERSUS_SEC_HUGE = 300 // 큰 맵(31×21)
 // 탈것: 타면 속도가 고정되고, 불꽃에 맞으면 탈것만 사라지고 산다(잠깐 무적)
 export const RIDE_NONE = 0
 export const RIDE_TURTLE = 1
@@ -206,7 +222,7 @@ export interface BoardOpts {
 export function newBombState(seed: number, players: (string | Seat)[], blockRate = 0.72, mode: BombMode = 'practice', map: MapId = 'forest', opts: BoardOpts = {}): BombState {
   const seats: Seat[] = players.map((p, i) => (typeof p === 'string' ? { id: p, team: (i % 2 === 0 ? 'A' : 'B') as Team } : p))
   const rnd = mulberry32(seed)
-  const [cols, rows] = boardSize(mode, seats.length, !!opts.classic)
+  const [cols, rows] = boardSize(mode, seats.length, !!opts.classic, map)
   const at = (x: number, y: number) => y * cols + x
   const layout = opts.classic ? null : layoutFor(map, cols, rows)
   const grid: Cell[] = []
@@ -296,7 +312,7 @@ export function newBombState(seed: number, players: (string | Seat)[], blockRate
   })
   return {
     mode, map, cols, rows, ice, portals, alt, t: 0, grid, hidden, items: {}, bombs: [], flames: [], players: ps, nextBombId: 1, blocksLeft: blocks, gridVersion: 0,
-    timeLimit: mode === 'versus' ? (seats.length > 4 ? VERSUS_SEC_BIG : VERSUS_SEC) : 0, winner: null, endedAt: null, events: [],
+    timeLimit: mode === 'versus' ? (isBigMap(map) ? VERSUS_SEC_HUGE : seats.length > 4 ? VERSUS_SEC_BIG : VERSUS_SEC) : 0, winner: null, endedAt: null, events: [],
   }
 }
 

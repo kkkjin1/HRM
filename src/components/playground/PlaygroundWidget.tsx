@@ -32,7 +32,7 @@ import { CharacterSprite } from '@/components/baseball/three/Sprite3D'
 import { NO_EQUIP, equipFromSlots, fullSetTeam, type Equip } from '@/lib/baseballGear'
 import {
   ARCH_LINE, ARCH_PASS, ARCH_SHOTS, ARENA_L, ARENA_R, ARROW_G, ARROW_VMAX, BOMB_COOLDOWN_MS, CLIMB_SPEED, DEPTH_SPEED, DESCEND_SPEED,
-  CURL_PASS, CURL_STONES, DODGE_SURVIVE_MS, EDGE, GRAVITY, H, HACK_BOX, HACK_X, JUMP_V, KNOCKBACK, MESSAGE_MAX, MODES, MODE_ORDER, MTN_L, MTN_R,
+  BOOTH_BOX, BOOTH_X, atBooth, isMiniMode, CURL_PASS, CURL_STONES, DODGE_SURVIVE_MS, EDGE, GRAVITY, H, HACK_BOX, HACK_X, JUMP_V, KNOCKBACK, MESSAGE_MAX, MODES, MODE_ORDER, MTN_L, MTN_R,
   PATROL_CYCLE_MS, PEAK_X, ROPE_CLEAR, ROPE_HALF_MS, ROPE_L, ROPE_PERIOD_MS, ROPE_R, SHOT_SPEED, SWING_COOLDOWN_MS, W, WALK_SPEED,
   ARCH_BOX, angleAt, arrowPos, arrowScore, atArchLine, bombObstacle, bossCatching, bossLook, clampFlat, dropShadows, grabTarget, hitBy,
   STONE_VMAX, STONE_X0, SWEEP_WINDOW_MS, atHack, curlPowerAt, curlScore, inArena, stoneStep, inRope, liveObstacles, liveShots, modeOf, fallLimit, onClimbSide, onHomeSlope, onMountain, powerAt, ropeAngle,
@@ -49,11 +49,13 @@ import RaceGarage from '@/components/playground/RaceGarage'
 import PlazaMenu, { type PlazaInvite } from '@/components/playground/PlazaMenu'
 import { kitNumber } from '@/lib/soccerKit'
 import { carInfo } from '@/lib/raceCars'
-import Plaza, { PLAZA_H, PLAZA_SPOTS, plazaSpawn, type PlazaPerson, type PlazaSpotKey, type PlazaWhere } from '@/components/playground/Plaza'
+import Plaza, { PLAZA_H, PLAZA_SPOTS, SOCCER_ON, plazaSpawn, type PlazaPerson, type PlazaSpotKey, type PlazaWhere } from '@/components/playground/Plaza'
 import { RACE_ADMIN_EMAIL, carOf, partInfo, useRaceGarage } from '@/lib/raceGarage'
 import { cabinViewOf, rearOfRow } from '@/lib/raceInterior'
 import { COUNTDOWN_MS, LOBBY_MS, RACE_PROTO } from '@/lib/race'
 import TouchPad from '@/components/playground/TouchPad'
+import CommuteMini from '@/components/playground/CommuteMini'
+import { miniSeed, type MiniEnd, type MiniKind } from '@/lib/commuteMini'
 import { useSeatDrag } from '@/components/playground/useSeatDrag'
 import { DUEL_GAMES, isDuelGame, type DSide, type DuelGame } from '@/lib/duel'
 import FortArena, { Fortress, type FortGameMsg } from '@/components/playground/FortArena'
@@ -70,7 +72,7 @@ import { useBombCloset } from '@/lib/bombCloset'
 import { BACKS as BB_BACKS, FACES as BB_FACES, HATS as BB_HATS, OUTFITS as BB_OUTFITS } from '@/components/playground/bomb/Critter'
 import type { BombResult } from '@/components/playground/bomb/BombArena'
 import { bbSeatsOf, useBombRooms, type BbGameRelay, type BbMapPick, type BbRoomMsg, type BbSize } from '@/lib/useBombRooms'
-import { MAPS as BB_MAPS, MAP_ORDER as BB_MAP_ORDER } from '@/lib/bomb'
+import { BIG_MAPS as BB_BIG_MAPS, MAPS as BB_MAPS, MAP_ORDER as BB_MAP_ORDER, SMALL_MAPS as BB_SMALL_MAPS } from '@/lib/bomb'
 import PgModal from '@/components/playground/PgModal'
 import { useSoccerHub } from '@/components/playground/soccer/SoccerHub'
 import { useBrawlHub } from '@/components/playground/BrawlHub'
@@ -159,7 +161,13 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
   const [meSpot, setMeSpot] = useState<Spot | null>(null)
   // 오늘의 산 방식(날짜 랜덤) — 로컬(dev)에선 상단에서 바꿔 볼 수 있다(내 화면만)
   const [modeOverride, setModeOverride] = useState<Mode | null>(null)
+  // 퇴근길 미니게임(부스) — 떠 있는 동안 무대는 키·이동을 안 쓴다
+  type MiniOpen = { kind: MiniKind; seed: number; practice: boolean; auto: boolean; notice: string | null }
+  const [mini, setMini] = useState<MiniOpen | null>(null)
+  const miniRef = useRef(mini)
   const mode: Mode = modeOverride ?? (today ? modeOf(today) : 'landslide')
+  const miniOn = mini && mini.kind === mode ? mini : null // 그날 게임이 바뀌면(자정·🧪 선택) 저절로 닫힘
+  useEffect(() => { miniRef.current = miniOn }, [miniOn])
   const modeRef = useRef(mode)
   useEffect(() => { modeRef.current = mode }, [mode])
   const [fireworks, setFireworks] = useState(0)
@@ -327,7 +335,7 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
   }, [myId, sendMove, saveRow])
 
   // 굴러떨어지기 시작 — 실제 이동은 루프가 TUMBLE_MS 동안 기슭까지 굴린다
-  const startTumble = useCallback((label: string, by?: string) => {
+  const startTumble = useCallback((label: string, by?: string, msg?: string) => {
     const cur = meRef.current
     if (!cur || !myId || tumbleRef.current) return
     tumbleRef.current = { start: performance.now(), fromX: cur.x, fromJy: cur.jy }
@@ -336,7 +344,7 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
     setMe({ ...cur, falls, tumbling: true }, { broadcast: true })
     send('fall', { id: myId, falls, label, by: by ?? null })
     const left = fallLimit(modeRef.current) - falls
-    toast(`${by ? `✋ ${nickOf(by)}한테 붙잡혀 끌려내려갔다!` : `${label} ${HIT_TEXT[label] ?? '걸렸다'}`} — ${UNLIMITED ? `${falls}번째 (테스트: 무제한)` : left > 0 ? `남은 기회 ${left}` : '오늘 야근 확정 🌙'}`)
+    toast(`${by ? `✋ ${nickOf(by)}한테 붙잡혀 끌려내려갔다!` : msg ?? `${label} ${HIT_TEXT[label] ?? '걸렸다'}`} — ${UNLIMITED ? `${falls}번째 (테스트: 무제한)` : left > 0 ? `남은 기회 ${left}` : '오늘 야근 확정 🌙'}`)
   }, [myId, setMe, send, toast, nickOf])
 
   // ── 처음 불러오기: 오늘 자리 + 장비 ──
@@ -668,10 +676,10 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
         recordRope(p.k, p.id, p.ok)
       })
       .on('broadcast', { event: 'result' }, ({ payload }) => {
-        const p = payload as { id: string; result: 'win' | 'back' }
+        const p = payload as { id: string; result: 'win' | 'back'; news?: string }
         patch(p.id, { side: p.result === 'win' ? 'off' : 'night' })
         toast(p.result === 'win' ? `🎉 ${nickOf(p.id)} ${MODES[modeRef.current].goal} 칼퇴!` : `🌙 ${nickOf(p.id)} 스스로 야근하러 돌아감…`)
-        if (p.result === 'win') addNews(`☀️ ${nickOf(p.id)} 칼퇴!`)
+        if (p.result === 'win') addNews(p.news ? `☀️ ${nickOf(p.id)} ${p.news} 칼퇴!` : `☀️ ${nickOf(p.id)} 칼퇴!`)
       })
       .subscribe(status => { if (status === 'SUBSCRIBED') void channel.track({ at: Date.now() }) })
     return () => {
@@ -819,6 +827,41 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
     }, 900)
   }, [myId, toast, setCurl, setMe, send, startTumble])
 
+  // 퇴근길 미니게임 — 부스에서 Space로 열고, 끝나면 칼퇴(집으로) 또는 실패(기회 -1, 사무실로 굴러감)
+  // 2026-11-30: 🏢 퇴근길 건물에 들어가면 무대 대신 이 창이 바로 뜬다(부스 Space도 그대로 됨).
+  // 이미 칼퇴했거나 기회를 다 쓴 날은 기록 안 남는 연습 판으로 연다.
+  const openMini = useCallback((opt?: { practice?: boolean; auto?: boolean }) => {
+    const cur = meRef.current
+    const md = modeRef.current
+    if (!cur || !myId || !today || !isMiniMode(md)) return
+    const done = cur.side === 'off'
+    const out = !UNLIMITED && cur.falls >= fallLimit(md)
+    const practice = !!opt?.practice || done || out
+    const notice = done ? '☀️ 오늘은 이미 칼퇴했어요 — 이번 판은 연습' : out ? '🌙 오늘 기회를 다 썼어요 — 이번 판은 연습' : null
+    keysRef.current.clear()
+    const next: MiniOpen = { kind: md, seed: (miniSeed(today, myId, cur.falls, md) + Math.floor(Math.random() * 1e6)) >>> 0, practice, auto: !!opt?.auto, notice }
+    miniRef.current = next
+    setMini(next)
+  }, [myId, today])
+  const openMiniRef = useRef(openMini)
+  useEffect(() => { openMiniRef.current = openMini }, [openMini])
+  // 끝나는 순간 기록(연습은 기록 안 함). 창은 열어 둔 채 결과 화면(한 번 더 / 광장으로)
+  const miniEnd = useCallback((end: MiniEnd) => {
+    keysRef.current.clear()
+    const m = meRef.current
+    if (!m || !myId || miniRef.current?.practice) return
+    if (end.win) {
+      setMe({ ...m, side: 'off', x: MTN_R + 24 + Math.random() * 70, jy: 0 }, { broadcast: true, save: true })
+      send('result', { id: myId, result: 'win', ...(end.news ? { news: end.news } : {}) })
+    } else startTumble(end.label, undefined, end.text)
+  }, [myId, setMe, send, startTumble])
+  const miniExit = useCallback(() => {
+    miniRef.current = null
+    setMini(null)
+    keysRef.current.clear()
+    setScene('plaza')
+  }, [])
+
   // ⚔ 대결 — 로비 메시지(신청·수락·거절·취소·소식)와 경기 메시지(DuelArena로 넘김)
   const startDuel = useCallback((d: DuelSession) => {
     keysRef.current.clear()
@@ -915,7 +958,7 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
 
   useEffect(() => {
     function down(e: KeyboardEvent) {
-      if (isTyping(e.target) || duelRef.current || bmRef.current || raceRef.current || fortRef.current || sceneRef.current === 'plaza') return // 대결·레이싱·광장에선 그 화면이 키를 쓴다
+      if (isTyping(e.target) || duelRef.current || bmRef.current || raceRef.current || fortRef.current || sceneRef.current === 'plaza' || miniRef.current) return // 대결·레이싱·광장·미니게임에선 그 화면이 키를 쓴다
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault()
         // 컬링 스톤이 미끄러지는 동안엔 걷지 않고 스위핑 — 직전과 다른 키를 누를 때만 1회
@@ -932,7 +975,9 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
       const cur = meRef.current
       if (!cur || cur.tumbling) return
       const md = modeRef.current
-      if (md === 'archery' && cur.side === 'night' && atArchLine(cur.x)) {
+      if (isMiniMode(md) && cur.side === 'night' && atBooth(cur.x)) {
+        openMiniRef.current()
+      } else if (md === 'archery' && cur.side === 'night' && atArchLine(cur.x)) {
         archPress()
       } else if (md === 'curling' && cur.side === 'night' && atHack(cur.x)) {
         curlPress()
@@ -1041,7 +1086,7 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
         } else {
           const k = keysRef.current
           // 대결 중·컬링 스톤이 미끄러지는 중엔 걷지 않는다
-          const dx = duelRef.current || bmRef.current || raceRef.current || fortRef.current || sceneRef.current === 'plaza' || (md === 'curling' && curlRef.current.phase === 'slide') ? 0 : (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0)
+          const dx = duelRef.current || bmRef.current || raceRef.current || fortRef.current || sceneRef.current === 'plaza' || miniRef.current || (md === 'curling' && curlRef.current.phase === 'slide') ? 0 : (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0)
           let { x, z, jy, side, facing } = cur
           if (dx) {
             facing = dx > 0 ? 1 : -1
@@ -1059,8 +1104,8 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
             }
             nx = Math.max(EDGE, Math.min(W - EDGE, nx))
             // 탄막·양궁·줄넘기 날엔 걸어서 결승선을 넘을 수 없고(버티기·과녁·줄넘기로만), 칼퇴한 쪽에서 되돌아올 수도 없다
-            if (md === 'dodge' || md === 'archery' || md === 'rope' || md === 'curling') {
-              if (side === 'night') nx = Math.min(nx, md === 'dodge' ? ARENA_R : md === 'archery' ? ARCH_LINE + ARCH_BOX : md === 'curling' ? HACK_X + HACK_BOX : PEAK_X - 24)
+            if (md === 'dodge' || md === 'archery' || md === 'rope' || md === 'curling' || isMiniMode(md)) {
+              if (side === 'night') nx = Math.min(nx, isMiniMode(md) ? BOOTH_X + BOOTH_BOX : md === 'dodge' ? ARENA_R : md === 'archery' ? ARCH_LINE + ARCH_BOX : md === 'curling' ? HACK_X + HACK_BOX : PEAK_X - 24)
               else nx = Math.max(nx, MTN_R + 4)
             }
             const crossed = applyCross({ ...cur, x, jy, side }, nx)
@@ -1147,7 +1192,7 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
       if (b && today) {
         if (md === 'dodge' && !b.tumble) botDodge(b, t, dt, today, serverNow)
         else if (md === 'rope' && !b.tumble) botRope(b, t, dt, serverNow)
-        else if (md !== 'archery' && md !== 'curling') stepBot(b, t, dt, liveObstacles(today, serverNow, bombsRef.current, md), { mode: md, day: today, serverNow })
+        else if (md !== 'archery' && md !== 'curling' && !isMiniMode(md)) stepBot(b, t, dt, liveObstacles(today, serverNow, bombsRef.current, md), { mode: md, day: today, serverNow })
         // 연습봇이 내 바로 뒤에 붙으면 반반 확률로 나를 붙잡는다(2.5초에 한 번만 시도)
         const m = meRef.current
         if (m && myId && (md === 'landslide' || md === 'patrol') && !tumbleRef.current && m.side === 'night' && !b.tumble && t >= b.grabReadyAt && grabTarget(b, [{ id: myId, x: m.x, jy: m.jy, tumbling: false }])) {
@@ -1252,7 +1297,7 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
   }, [menuOpen, scSetLobby, bwSetLobby])
   const enterSpot = (spot: PlazaSpotKey) => {
     if (!myId) return
-    if (spot === 'commute') { keysRef.current.clear(); setPlazaResume(myPlazaRef.current); setScene('commute') }
+    if (spot === 'commute') { keysRef.current.clear(); setPlazaResume(myPlazaRef.current); setScene('commute'); if (isMiniMode(mode)) openMini() }
     else if (spot === 'race') {
       const offer = raceOffers[0]
       if (offer) startRace({ rid: offer.rid, seed: offer.seed, startAt: offer.startAt, hostId: offer.host, solo: false })
@@ -1336,6 +1381,8 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
     const night = meSpot.side === 'night'
     if (night && mode === 'curling' && (atHack(meSpot.x) || curl.phase !== 'aim')) {
       hint = curl.phase === 'aim' ? 'Space: 힘 고정 → 투구' : curl.phase === 'slide' ? (sweeping ? '🧹 스위핑 중!' : '←→ 번갈아 연타 = 스위핑') : '🥌 …'
+    } else if (night && isMiniMode(mode) && atBooth(meSpot.x)) {
+      hint = myFallsLeft <= 0 && !UNLIMITED ? '오늘은 야근 확정 🌙' : `Space: ${MODES[mode].emoji} ${MODES[mode].name} 시작${UNLIMITED ? '' : ` (기회 ${myFallsLeft})`}`
     } else if (night && mode === 'archery' && atArchLine(meSpot.x)) {
       hint = archAim.phase === 'angle' ? 'Space: 각도 고정' : archAim.phase === 'power' ? 'Space: 힘 고정 → 발사!' : '🏹 …'
     } else if (night && !onMountain(meSpot.x) && meSpot.x > MTN_L - 40) {
@@ -1412,7 +1459,7 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
       onJoin: () => { setLobbyOpen(false); fort.join(o) }, onDismiss: () => fort.dismissOffer(o.fid) })),
     ...bb.offers.slice(0, 1).map(o => ({ id: 'b' + o.bid, spot: 'bomb' as const, emoji: '🧨', color: '#F2734F', text: `${nm(o.host)}님이 폭탄 놀이터 ${o.size}:${o.size} 모집 중`, sub: `${o.count}/${bbSeatsOf(o.size)}명 · 빈자리는 CPU`, full: o.count >= bbSeatsOf(o.size),
       onJoin: () => { setLobbyOpen(false); setBombLobby(false); withLook(look => bb.join(o, look)) }, onDismiss: () => bb.dismissOffer(o.bid) })),
-    ...(sc.invite ? [{ id: 's' + sc.invite.id, spot: 'soccer' as const, emoji: '⚽', color: '#16A34A', text: `${nm(sc.invite.host)}님이 ${sc.invite.label} 모집 중`, sub: `${sc.invite.count}/${sc.invite.cap}명 · 빈자리는 CPU`, full: sc.invite.count >= sc.invite.cap, onJoin: sc.invite.join, onDismiss: sc.invite.dismiss }] : []),
+    ...(SOCCER_ON && sc.invite ? [{ id: 's' + sc.invite.id, spot: 'soccer' as const, emoji: '⚽', color: '#16A34A', text: `${nm(sc.invite.host)}님이 ${sc.invite.label} 모집 중`, sub: `${sc.invite.count}/${sc.invite.cap}명 · 빈자리는 CPU`, full: sc.invite.count >= sc.invite.cap, onJoin: sc.invite.join, onDismiss: sc.invite.dismiss }] : []),
     ...(bw.invite ? [{ id: 'w' + bw.invite.id, spot: 'brawl' as const, emoji: '🥊', color: '#E11D48', text: `${nm(bw.invite.host)}님이 ${bw.invite.label} 모집 중`, sub: `${bw.invite.count}/${bw.invite.cap}명 · 빈자리는 CPU`, full: bw.invite.count >= bw.invite.cap, onJoin: bw.invite.join, onDismiss: bw.invite.dismiss }] : []),
     ...bm.offers.slice(0, 1).map(o => ({ id: 'm' + o.bid, spot: 'duel' as const, emoji: '🏸', color: '#2563EB', text: `${nm(o.host)}님이 배드민턴 ${o.size === 1 ? '1:1' : '2:2'} 모집 중`, sub: `${o.count}/${bmSeatsOf(o.size)}명 · 빈자리는 CPU`, full: o.count >= bmSeatsOf(o.size),
       onJoin: () => { setLobbyOpen(false); bm.join(o) }, onDismiss: () => bm.dismissOffer(o.bid) })),
@@ -1530,7 +1577,7 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
                 me={myId ? plazaPerson(myId, plazaResume ?? plazaSpawn(Math.max(0, members.findIndex(m => m.id === myId))), 'plaza') : null}
                 others={members.filter(m => m.id !== myId && online.has(m.id)).map((m, i) => plazaPerson(m.id, plazaPos.get(m.id) ?? plazaSpawn(i + 1), plazaPos.get(m.id)?.where ?? 'plaza'))}
                 subs={plazaSubs}
-                hot={raceOffers[0] ? 'race' : fort.offers[0] ? 'fort' : bb.offers[0] ? 'bomb' : sc.hasOffer ? 'soccer' : bw.hasOffer ? 'brawl' : bm.offers[0] ? 'duel' : null}
+                hot={raceOffers[0] ? 'race' : fort.offers[0] ? 'fort' : bb.offers[0] ? 'bomb' : SOCCER_ON && sc.hasOffer ? 'soccer' : bw.hasOffer ? 'brawl' : bm.offers[0] ? 'duel' : null}
                 news={news.length ? news[news.length - 1] : null}
                 onMove={(x, z, f) => { myPlazaRef.current = { x, z, f }; if (myId) send('plaza', { id: myId, x, z, f, w: 'plaza' }) }}
                 onEnter={enterSpot}
@@ -1539,6 +1586,8 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
           )}
           <StageArt mode={mode} />
           <ModeLayer mode={mode} look={look} curling={curlingView} dodge={dodgeView} archery={archeryView} rope={ropeView} />
+          {miniOn && scene === 'commute' && <CommuteMini key={miniOn.seed} kind={miniOn.kind} seed={miniOn.seed} practice={miniOn.practice} notice={miniOn.notice} autoStart={miniOn.auto}
+            chancesLeft={UNLIMITED ? 999 : myFallsLeft} onEnd={miniEnd} onAgain={practice => openMini({ practice, auto: true })} onExit={miniExit} />}
           {fireworks > 0 && (
             <div className="pointer-events-none absolute inset-0 z-40">
               {[[W - 230, 60, 0], [W - 140, 34, 180], [W - 70, 90, 360], [PEAK_X + 120, 54, 520], [W - 300, 110, 260], [PEAK_X + 220, 30, 700]].map(([x, y, d], i) => (
@@ -2069,7 +2118,7 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
       <>{gameLayer}
         <style>{KEYFRAMES + STAGE_KEYFRAMES}</style>
         <GameArena layout={lay} z={290} title={`${MODES[mode].emoji} 퇴근길 · ${MODES[mode].name}`} sub={MODES[mode].place}
-          backLabel="광장" onBack={() => { keysRef.current.clear(); setScene('plaza') }} onClose={onClose} onWindow={arenaOpt.onWindow}
+          backLabel="광장" onBack={() => { miniExit() }} onClose={onClose} onWindow={arenaOpt.onWindow}
           world={{ w: W, h: H }} scene={<div className="absolute inset-0 overflow-hidden">{boardContent}</div>}
           status={status} portraitFit deck={deck}
           // 폰 가로 야구식: 판을 화면 높이에 꽉 채우고 카메라가 나를 따라감, 버튼은 반투명으로 위에
@@ -2233,7 +2282,7 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
         </div>
         <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
           {scene === 'commute' && (
-            <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => { keysRef.current.clear(); setScene('plaza') }}
+            <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => { miniExit() }}
               className="rounded-xl bg-[#EEF3FD] px-3 py-1.5 text-[11.5px] font-bold text-[#2C5BB8] transition-colors hover:bg-[#E0E9FB]">← 광장으로</button>
           )}
           {UNLIMITED && scene === 'commute' && (
@@ -2380,17 +2429,19 @@ const KEYFRAMES = `
 
 // 🧨 폭탄 놀이터 맵 고르기 (로비·대기실)
 function BbMapPicker({ value, onChange }: { value: BbMapPick; onChange: (m: BbMapPick) => void }) {
-  const opts: BbMapPick[] = ['random', ...BB_MAP_ORDER]
+  // 작은 맵 / 큰 맵(31×21, 카메라가 따라감 — 2026-11-30) 두 묶음
+  const small: BbMapPick[] = ['random', ...BB_SMALL_MAPS]
+  const btn = (m: BbMapPick) => (
+    <button key={m} type="button" onMouseDown={e => e.preventDefault()} onClick={() => onChange(m)} title={m === 'random' ? '시작할 때 무작위로 (2:2·3:3은 가끔 큰 맵)' : BB_MAPS[m].help}
+      className={`truncate rounded-lg border px-1.5 py-1 text-[11px] font-bold ${value === m ? 'border-[#FF8A5C] bg-[#FFF1E8] text-[#C2410C]' : 'border-[#E2E8F0] bg-white text-[#334155] hover:bg-[#F8FAFC]'}`}>
+      {m === 'random' ? '🎲 무작위' : `${BB_MAPS[m].emoji} ${BB_MAPS[m].name}`}
+    </button>
+  )
   return (
     <div className="mb-2">
-      <div className="grid grid-cols-3 gap-1">
-        {opts.map(m => (
-          <button key={m} type="button" onMouseDown={e => e.preventDefault()} onClick={() => onChange(m)} title={m === 'random' ? '시작할 때 무작위로' : BB_MAPS[m].help}
-            className={`truncate rounded-lg border px-1.5 py-1 text-[11px] font-bold ${value === m ? 'border-[#FF8A5C] bg-[#FFF1E8] text-[#C2410C]' : 'border-[#E2E8F0] bg-white text-[#334155] hover:bg-[#F8FAFC]'}`}>
-            {m === 'random' ? '🎲 무작위' : `${BB_MAPS[m].emoji} ${BB_MAPS[m].name}`}
-          </button>
-        ))}
-      </div>
+      <div className="grid grid-cols-3 gap-1">{small.map(btn)}</div>
+      <p className="mb-0.5 mt-1.5 text-[10px] font-bold text-[#64748B]">🗺 큰 맵 — 화면이 나를 따라가요</p>
+      <div className="grid grid-cols-3 gap-1">{BB_BIG_MAPS.map(btn)}</div>
       {value !== 'random' && <p className="mt-1 text-[10px] text-[#94A3B8]">{BB_MAPS[value].help}</p>}
     </div>
   )

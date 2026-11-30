@@ -16,7 +16,7 @@ import { Player3DCard, useWebGL } from '@/components/baseball/three/lazy'
 import type { Equip } from '@/lib/baseballGear'
 import type { CarLook } from '@/lib/raceGarage'
 import { W } from '@/lib/playground'
-import { PLAZA_H, PLAZA_SPOTS, type PlazaPerson, type PlazaSpotKey } from './Plaza'
+import { PLAZA_H, PLAZA_SPOTS, SOCCER_ON, type PlazaPerson, type PlazaSpotKey } from './Plaza'
 
 const CarTurntable = dynamic(() => import('@/components/playground/race3d/CarTurntable'), { ssr: false })
 
@@ -32,10 +32,10 @@ export type PlazaInvite = {
   onDismiss: () => void
 }
 
-// 가운데 게임 4+4
+// 가운데 게임 4+4 (축구장 끄면 4+3 — 아랫줄은 3칸이 같은 폭을 나눠 씀)
 const GRID: PlazaSpotKey[][] = [
   ['commute', 'race', 'duel', 'brawl'],
-  ['fort', 'bomb', 'baseball', 'soccer'],
+  ['fort', 'bomb', 'baseball', ...(SOCCER_ON ? ['soccer' as const] : [])],
 ]
 const SPOT = new Map(PLAZA_SPOTS.map(s => [s.key, s]))
 const TOP = 66 // 위 띠(제목·참가 띠) 아래
@@ -45,7 +45,12 @@ const PAD = 14
 const GAP = 12
 const MID_L = PAD + SIDE_W + GAP + 4
 const MID_W = W - 2 * MID_L
-const TW = (MID_W - 3 * GAP) / 4
+const twOf = (r: number) => (MID_W - (GRID[r].length - 1) * GAP) / GRID[r].length
+// 다른 줄로 옮길 때: 칸 가운데 x가 가장 가까운 칸
+const colTo = (r: number, c: number, to: number) => {
+  const cx = (c + 0.5) * (twOf(r) + GAP)
+  return Math.min(GRID[to].length - 1, Math.max(0, Math.floor(cx / (twOf(to) + GAP))))
+}
 const TH = (PLAZA_H - TOP - BOTTOM - GAP - 10) / 2
 const SIDE_H = TH * 2 + GAP
 
@@ -86,10 +91,10 @@ export default function PlazaMenu(props: {
       const at = posOf(cur)
       if (at) lastRow.current = at.r
       let next: PlazaSpotKey | null = null
-      if (e.key === 'ArrowRight') next = !at ? GRID[lastRow.current][0] : at.c === 3 ? 'garage' : GRID[at.r][at.c + 1]
-      else if (e.key === 'ArrowLeft') next = !at ? GRID[lastRow.current][3] : at.c === 0 ? 'garage' : GRID[at.r][at.c - 1]
-      else if (e.key === 'ArrowDown') next = at ? GRID[1][at.c] : cur
-      else if (e.key === 'ArrowUp') next = at ? GRID[0][at.c] : cur
+      if (e.key === 'ArrowRight') next = !at ? GRID[lastRow.current][0] : at.c === GRID[at.r].length - 1 ? 'garage' : GRID[at.r][at.c + 1]
+      else if (e.key === 'ArrowLeft') next = !at ? GRID[lastRow.current][GRID[lastRow.current].length - 1] : at.c === 0 ? 'garage' : GRID[at.r][at.c - 1]
+      else if (e.key === 'ArrowDown') next = at ? GRID[1][colTo(at.r, at.c, 1)] : cur
+      else if (e.key === 'ArrowUp') next = at ? GRID[0][colTo(at.r, at.c, 0)] : cur
       else if (e.key === 'Enter' || e.code === 'Space' || e.key === ' ' || e.code === 'NumpadEnter') {
         e.preventDefault(); e.stopImmediatePropagation()
         if (!e.repeat) p.onEnter(cur)
@@ -161,7 +166,7 @@ export default function PlazaMenu(props: {
           <button key={key} type="button" onMouseDown={e => e.preventDefault()}
             onMouseEnter={() => props.onSelect(key)} onClick={() => props.onEnter(key)}
             className="absolute flex flex-col items-center justify-center rounded-[20px] text-center outline-none"
-            style={{ left: MID_L + c * (TW + GAP), top: TOP + r * (TH + GAP), width: TW, height: TH, ...selStyle(sel, s.color, isHot) }}>
+            style={{ left: MID_L + c * (twOf(r) + GAP), top: TOP + r * (TH + GAP), width: twOf(r), height: TH, ...selStyle(sel, s.color, isHot) }}>
             {away.length > 0 && (
               <span className={`absolute left-2 top-2 truncate rounded-full bg-black/35 px-2 py-[1px] text-[10px] font-semibold ${isHot ? 'max-w-[50%]' : 'max-w-[88%]'}`}>
                 {away.map(o => o.name).join(' · ')} 하는 중

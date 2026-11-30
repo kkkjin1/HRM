@@ -103,12 +103,12 @@ const KINDS: Record<ObstacleKind, { w: number; bottom: number; top: number; labe
 
 export function obstacleShape(kind: ObstacleKind) { return KINDS[kind] }
 
-function hashStr(s: string) {
+export function hashStr(s: string) {
   let h = 2166136261
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) }
   return h >>> 0
 }
-function mulberry32(seed: number) {
+export function mulberry32(seed: number) {
   return () => {
     seed |= 0; seed = (seed + 0x6D2B79F5) | 0
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
@@ -125,6 +125,7 @@ const DENSITY: Record<Mode, [number, number, number, number]> = {
   archery: [0, 0, 0, 1],
   patrol: [0, 0, 0, 1], // 화요일은 산사태 없이 부장님 순찰만(완전히 다른 게임)
   curling: [0, 0, 0, 1],
+  clock: [0, 0, 0, 1], nunchi: [0, 0, 0, 1], slot: [0, 0, 0, 1], coffee: [0, 0, 0, 1], hilo: [0, 0, 0, 1], geo: [0, 0, 0, 1],
 }
 
 const waveCache = new Map<string, Obstacle[]>()
@@ -183,7 +184,14 @@ export function hitBy(px: number, jy: number, obstacles: LiveObstacle[]): LiveOb
 
 // ── 요일별 산 넘기 방식 ──────────────────────────────────────────────
 
-export type Mode = 'landslide' | 'patrol' | 'dodge' | 'archery' | 'rope' | 'curling'
+export type Mode = 'landslide' | 'patrol' | 'dodge' | 'archery' | 'rope' | 'curling' | MiniMode
+// 2026-11-30 물갈이(사용자와 같이 고름): 부스에서 혼자 하는 미니게임(lib/commuteMini.ts). 무대 가운데 부스(BOOTH_X)에서 Space → 미니게임 창
+export type MiniMode = 'clock' | 'nunchi' | 'slot' | 'coffee' | 'hilo' | 'geo'
+export const MINI_MODES: MiniMode[] = ['clock', 'nunchi', 'slot', 'coffee', 'hilo', 'geo']
+export const isMiniMode = (m: Mode): m is MiniMode => (MINI_MODES as Mode[]).includes(m)
+export const BOOTH_X = MTN_L + 190 // 부스 가운데
+export const BOOTH_BOX = 34
+export const atBooth = (x: number) => Math.abs(x - BOOTH_X) <= BOOTH_BOX
 // name = 게임, place = 무대, goal = 칼퇴 알림 문구("OO {goal} 칼퇴!"), go = 출발 안내
 export const MODES: Record<Mode, { name: string; emoji: string; place: string; goal: string; go: string; help: string }> = {
   landslide: { name: '서류 산사태', emoji: '📄', place: '⛰ 퇴근산', goal: '퇴근산을 넘어', go: '→ 퇴근산 오르기', help: '굴러오는 장애물을 Space로 뛰어넘으며 정상까지 · 머리 높이 💬는 뛰면 맞음' },
@@ -191,16 +199,22 @@ export const MODES: Record<Mode, { name: string; emoji: string; place: string; g
   dodge: { name: '업무 탄막 피하기', emoji: '🔫', place: '🅿️ 회사 주차장', goal: '업무 탄막을 뚫고', go: '→ 주차장으로 들어가기', help: '주차장 안에서 20초 버티면 칼퇴 · 낮게 날아오는 건 Space로 뛰어넘고, 머리 높이로 오는 건 뛰지 말기, 위에서 떨어지는 건(그림자) ←→로 피하기' },
   curling: { name: '퇴근 컬링', emoji: '🥌', place: '🧊 회사 앞 빙판', goal: '컬링 스톤을 하우스에 넣고', go: '→ 투구 자리로', help: '투구 자리에서 Space = 힘 고정 → 스톤 출발 · 미끄러지는 동안 ←→ 번갈아 연타 = 스위핑(덜 멈춰서 더 멀리) · 하우스 가운데일수록 고득점, 3투 합계 20점 이상 칼퇴' },
   archery: { name: '옥상 양궁', emoji: '🏹', place: '🏙 회사 옥상', goal: '양궁 과녁을 뚫고', go: '→ 사대(발사 자리)로', help: '사대에서 Space 한 번 = 각도 고정, 한 번 더 = 힘 고정 → 발사 · 바람(깃발)과 위아래로 움직이는 과녁을 읽어 3발 합계 24점 이상이면 칼퇴' },
+  clock: { name: '칼타이밍', emoji: '⏱', place: '🕕 퇴근 시계 앞', goal: '18:00:00 정각에', go: '→ 퇴근 시계로', help: '부스(시계)에서 Space — 숫자가 가려지는 시계, 정확히 18:00:00에 누르기' },
+  nunchi: { name: '눈치 보고 일어나기', emoji: '👀', place: '🏢 팀장님 옆자리', goal: '눈치껏 몰래', go: '→ 내 자리로', help: '부스(내 자리)에서 Space — 팀장님이 모니터 볼 때만 꾹 눌러 일어서기·가방·문' },
+  slot: { name: '퇴근 슬롯', emoji: '🎰', place: '🎰 탕비실 슬롯머신', goal: '슬롯 18:00 잭팟으로', go: '→ 슬롯머신으로', help: '부스(슬롯)에서 Space — 돌아가는 숫자 4칸을 하나씩 멈춰 1·8·0·0' },
+  coffee: { name: '커피 따르기', emoji: '☕', place: '☕ 탕비실 커피머신', goal: '완벽한 커피 한 잔으로', go: '→ 커피머신으로', help: '부스(커피머신)에서 Space — 꾹 눌러 따르고 92~100%에서 떼기(거품 주의)' },
+  hilo: { name: '하이로우', emoji: '🃏', place: '🃏 휴게실 카드 테이블', goal: '하이로우로', go: '→ 카드 테이블로', help: 'a1~c9 카드 — 기준 카드보다 높을지 낮을지 3초 안에 ←/→, 5판 중 4판 이상' },
+  geo: { name: '도시 찍기', emoji: '🌍', place: '🗺 회의실 세계지도', goal: '세계지도를 정복하고', go: '→ 세계지도 앞으로', help: '도시 이름이 뜨면 확대 지도에서 클릭 — 600km 안이면 정답, 3판 중 2판' },
   rope: { name: '단체 줄넘기', emoji: '🪢', place: '🎆 회사 앞 광장', goal: '단체 줄넘기 성공으로', go: '→ 줄 안으로 들어가기', help: '줄 안에 들어간 사람 모두가 줄이 바닥에 닿을 때 떠 있어야 1회 · 한 명이라도 걸리면 0부터 · 목표 횟수를 채우면 참여자 전원 칼퇴 🎆 (기회 차감 없음)' },
 }
-export const MODE_ORDER: Mode[] = ['landslide', 'patrol', 'dodge', 'archery', 'rope', 'curling']
+export const MODE_ORDER: Mode[] = [...MINI_MODES, 'landslide', 'patrol', 'dodge', 'archery', 'rope', 'curling']
 
 // 하루에 굴러떨어질 수 있는 횟수 — 어려운 게임일수록 넉넉하게(줄넘기는 기회 차감 없음)
-export const FALL_LIMITS: Record<Mode, number> = { landslide: 8, dodge: 7, patrol: 6, archery: 5, curling: 6, rope: 5 }
+export const FALL_LIMITS: Record<Mode, number> = { landslide: 8, dodge: 7, patrol: 6, archery: 5, curling: 6, rope: 5, clock: 5, nunchi: 5, slot: 5, coffee: 5, hilo: 5, geo: 5 }
 export const fallLimit = (mode: Mode) => FALL_LIMITS[mode]
 
-// 날짜 랜덤 후보
-export const MODE_POOL: Mode[] = ['landslide', 'patrol', 'dodge', 'archery', 'rope', 'curling']
+// 날짜 랜덤 후보 — 2026-11-30 전부 물갈이: 새 미니게임 6종만. 옛 6종(산사태·복도·탄막·양궁·줄넘기·컬링)은 코드만 남김(🧪 선택상자로만)
+export const MODE_POOL: Mode[] = [...MINI_MODES]
 // 이 날부터 하루씩 이어 뽑아 "전날과 안 겹치게"를 보장한다(이전 날짜는 그냥 뽑기)
 const MODE_ANCHOR = '2026-10-01'
 const DAY_MS = 86_400_000

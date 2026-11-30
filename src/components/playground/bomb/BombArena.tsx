@@ -9,7 +9,7 @@ import GameArena, { AR, DPad, HoldButton, Pill, type GameLayout } from '../GameA
 import { memo, useEffect, useRef, useState } from 'react'
 import Critter, { CRITTER_CSS, type CritterLook } from './Critter'
 import {
-  CELL_BLOCK, CELL_WALL, CELL_WATER, FUSE_SEC, MAPS, mulberry32, newBombState, placeBomb, playerSpeed, stepBomb,
+  CELL_BLOCK, CELL_WALL, CELL_WATER, FUSE_SEC, MAPS, VIEW_COLS, VIEW_ROWS, isBigMap, mulberry32, newBombState, placeBomb, playerSpeed, stepBomb,
   type BombInput, type BombMode, type BombPlayer, type BombState, type Cell, type Dir, type Flame, type ItemKind, type MapId, type Team,
 } from '@/lib/bomb'
 import { IceTile, PortalTile, THEMES, TILE, Water, type BombTheme } from './bombThemes'
@@ -88,6 +88,10 @@ export default function BombArena(props: {
   const sRef = useRef<BombState>(initial)
   const W = initial.cols * T
   const H = initial.rows * T
+  // 큰 맵(31×21)은 판 전체 대신 내 주변 VIEW_COLS×VIEW_ROWS 칸만 보여 주고 카메라가 따라간다(2026-11-30)
+  const big = isBigMap(initial.map)
+  const VW = big ? VIEW_COLS * T : W
+  const VH = big ? VIEW_ROWS * T : H
   const theme = THEMES[initial.map]
   const [view, setView] = useState(() => ({ s: initial, now: 0, shake: 0, fx: [] as Fx[], disp: {} as Record<string, { x: number; y: number }>, lost: false, done: null as number | null, lag: null as number | null }))
   const dirs = useRef<Dir[]>([])
@@ -360,10 +364,10 @@ export default function BombArena(props: {
   useEffect(() => {
     const el = wrapRef.current
     if (!el) return
-    const ro = new ResizeObserver(() => setScale(Math.min(1, el.clientWidth / W)))
+    const ro = new ResizeObserver(() => setScale(Math.min(1, el.clientWidth / VW)))
     ro.observe(el)
     return () => ro.disconnect()
-  }, [W])
+  }, [VW])
 
   // 🎬 리플레이 재생 — 맞는 순간·탈락 순간은 느리게
   const rOpen = !!replay?.open, rPlaying = !!replay?.playing
@@ -399,8 +403,18 @@ export default function BombArena(props: {
   const timeLeft = s.timeLimit ? Math.max(0, s.timeLimit - Math.max(0, s.t)) : 0
   const versus = s.mode === 'versus'
 
-  // 판 안쪽 그림(바닥·벽·아이템·폭탄·불꽃·캐릭터·카운트다운·리플레이·결과) — 예전 창과 풀화면이 같이 쓴다
-  const boardInner = (
+  // 📷 카메라(큰 맵만): 리플레이 중엔 그 장면의 주인공, 아니면 나 — 내가 탈락했으면 살아 있는 우리 팀(없으면 아무나)
+  const focusId = hl ? hl.targetId
+    : me && me.status !== 'out' ? myId
+      : (bs.players.find(p => p.status !== 'out' && p.team === me?.team) ?? bs.players.find(p => p.status !== 'out'))?.id ?? myId
+  const fp = bs.players.find(p => p.id === focusId)
+  const fpos = fp ? ((rf ? null : disp[fp.id]) ?? { x: fp.x, y: fp.y }) : { x: bs.cols / 2, y: bs.rows / 2 }
+  const camX = big ? Math.max(0, Math.min(W - VW, fpos.x * T + T / 2 - VW / 2)) : 0
+  const camY = big ? Math.max(0, Math.min(H - VH, fpos.y * T + T / 2 - VH / 2)) : 0
+  const floorBg = `repeating-conic-gradient(${theme.floor[0]} 0% 25%, ${theme.floor[1]} 0% 50%) 0 0 / ${T * 2}px ${T * 2}px`
+
+  // 판 안쪽 그림 — 세계(바닥·벽·아이템·폭탄·불꽃·캐릭터)는 카메라만큼 옮기고, 안내(카운트다운·리플레이·결과)는 화면에 고정
+  const worldInner = (
     <>
             <FloorLayer s={bs} />
             <StaticLayer grid={bs.grid} cols={bs.cols} rows={bs.rows} theme={theme} alt={initial.alt} version={bs.gridVersion} />
@@ -486,6 +500,10 @@ export default function BombArena(props: {
               </div>
             ))}
 
+    </>
+  )
+  const overlayInner = (
+    <>
             {countdown > 0 && (
               <div style={{ position: 'absolute', inset: 0, zIndex: 950, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(255,250,240,.35)' }}>
                 <div key={countdown} className="ba-count" style={{ fontSize: 84, fontWeight: 900, color: '#ff8a5c', textShadow: '0 4px 0 #fff' }}>{countdown}</div>
@@ -503,6 +521,13 @@ export default function BombArena(props: {
             )}
     </>
   )
+  const boardInner = big ? (
+    <>
+      <div style={{ position: 'absolute', left: -camX, top: -camY, width: W, height: H, background: floorBg }}>{worldInner}</div>
+      {countdown <= 0 && !replay?.open && s.endedAt === null && <MiniMap s={bs} myId={myId} focus={{ x: camX / T, y: camY / T }} seats={seats} />}
+      {overlayInner}
+    </>
+  ) : <>{worldInner}{overlayInner}</>
 
   if (props.arena) {
     // ── 풀화면(야구식 게임 화면) ──
@@ -563,7 +588,7 @@ export default function BombArena(props: {
         <GameArena layout={lay} title={props.arena.title} sub={`${MAPS[s.map].emoji} ${MAPS[s.map].name}`}
           backLabel={props.exitLabel ?? '나가기'} onBack={() => props.onExit?.()} onClose={() => props.onExit?.()} onWindow={props.arena.onWindow}
           actions={props.onRestart && role === 'local' ? <button type="button" onMouseDown={e => e.preventDefault()} onClick={props.onRestart} className="h-9 rounded-xl border px-3 text-[13.5px]" style={{ background: AR.card, borderColor: AR.line, color: AR.sub }}>🔄 새 판</button> : undefined}
-          world={{ w: W, h: H }} scene={sceneNode} status={status} portraitFit
+          world={{ w: VW, h: VH }} scene={sceneNode} status={status} portraitFit
           deck={lay === 'landscape' ? undefined : deck}
           sides={{ left: <DPad size={54} disabled={!playing} onDir={hold} />, right: bombBtn(96) }} />
       </>
@@ -603,11 +628,11 @@ export default function BombArena(props: {
         {props.onExit && <button onClick={props.onExit} style={btn}>{props.exitLabel ?? '나가기'}</button>}
       </div>
 
-      <div ref={wrapRef} style={{ width: '100%', maxWidth: W }}>
-        <div style={{ width: W * scale, height: H * scale, position: 'relative' }}>
+      <div ref={wrapRef} style={{ width: '100%', maxWidth: VW }}>
+        <div style={{ width: VW * scale, height: VH * scale, position: 'relative' }}>
           <div
             style={{
-              width: W, height: H, position: 'absolute', left: 0, top: 0, transform: `scale(${scale}) translate(${shake}px, 0)`, transformOrigin: '0 0',
+              width: VW, height: VH, position: 'absolute', left: 0, top: 0, transform: `scale(${scale}) translate(${shake}px, 0)`, transformOrigin: '0 0',
               borderRadius: 14, overflow: 'hidden', boxShadow: `0 6px 20px ${theme.frame}`,
               background: `repeating-conic-gradient(${theme.floor[0]} 0% 25%, ${theme.floor[1]} 0% 50%) 0 0 / ${T * 2}px ${T * 2}px`,
             }}
@@ -620,6 +645,30 @@ export default function BombArena(props: {
         방향키·WASD 이동 · Space 폭탄 · 폭탄은 {FUSE_SEC}초 뒤 십자로 터져요.{versus ? ' 맞으면 유령 — 같은 팀이 닿으면 부활, 상대가 닿으면 탈락!' : ' 상자에서 범위·개수·속도 아이템이 나와요.'}
       </div>
     </div>
+  )
+}
+
+// 🗺 큰 맵 작은 지도(오른쪽 위) — 벽·물·상자 + 사람 점(우리 팀 파랑/상대 빨강, 나는 흰 테두리) + 지금 보이는 칸 네모
+function MiniMap({ s, myId, focus, seats }: { s: BombState; myId: string; focus: { x: number; y: number }; seats: ArenaSeat[] }) {
+  const k = 4 // 칸당 px
+  const me = s.players.find(p => p.id === myId)
+  const cells: React.ReactNode[] = []
+  for (let i = 0; i < s.grid.length; i++) {
+    const c = s.grid[i]
+    if (c === 0) continue
+    cells.push(<rect key={i} x={(i % s.cols) * k} y={Math.floor(i / s.cols) * k} width={k} height={k} fill={c === 1 ? '#5b6472' : c === 3 ? '#69bfe8' : '#d9b27a'} />)
+  }
+  return (
+    <svg width={s.cols * k + 6} height={s.rows * k + 6} viewBox={`-3 -3 ${s.cols * k + 6} ${s.rows * k + 6}`}
+      style={{ position: 'absolute', right: 8, top: 8, zIndex: 940, borderRadius: 8, background: 'rgba(255,255,255,.82)', boxShadow: '0 2px 8px rgba(0,0,0,.18)', pointerEvents: 'none' }}>
+      {cells}
+      <rect x={focus.x * k} y={focus.y * k} width={VIEW_COLS * k} height={VIEW_ROWS * k} fill="none" stroke="#1f2937" strokeWidth={1.2} rx={2} />
+      {s.players.filter(p => p.status !== 'out' && seats.some(st => st.id === p.id)).map(p => (
+        <circle key={p.id} cx={(p.x + 0.5) * k} cy={(p.y + 0.5) * k} r={p.id === myId ? 3.4 : 2.6}
+          fill={p.status === 'ghost' ? '#fff' : !me || p.team === me.team ? TEAM_COLOR.A.main : TEAM_COLOR.B.main}
+          stroke={p.id === myId ? '#fff' : p.status === 'ghost' ? '#94a3b8' : 'none'} strokeWidth={1.4} />
+      ))}
+    </svg>
   )
 }
 

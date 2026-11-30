@@ -8,16 +8,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CritterLook } from '@/components/playground/bomb/Critter'
 import { sanitizeLook } from './bombLook'
-import { MAP_ORDER, type MapId } from './bomb'
+import { BIG_MAPS, MAP_ORDER, SMALL_MAPS, type MapId } from './bomb'
 import type { BombWire } from './bombNet'
 
-export const BB_PROTO = 3 // 3: 맵 배치·탈것(거북이)·독 (2026-11-18)
+export const BB_PROTO = 4 // 3: 맵 배치·탈것(거북이)·독 (2026-11-18) · 4: 큰 맵 5종 31×21 (2026-11-30) — 예전 화면엔 새 방이 안 보이게
 const START_DELAY_MS = 3500 // 시작 누르고 이만큼 뒤 출발(카운트다운 포함) — 다들 화면을 띄울 시간
 export type BbSize = 1 | 2 | 3
 export type BbMapPick = MapId | 'random'
 const okMap = (m: unknown): MapId => (MAP_ORDER.includes(m as MapId) ? (m as MapId) : 'forest')
 const okSize = (n: unknown): BbSize => (n === 2 || n === 3 ? n : 1)
-const resolveMap = (m: BbMapPick): MapId => (m === 'random' ? MAP_ORDER[Math.floor(Math.random() * MAP_ORDER.length)] : m)
+// 무작위: 2:2·3:3이면 35% 확률로 큰 맵, 1:1은 작은 맵만(큰 판에 둘이면 너무 넓다)
+const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)]
+const resolveMap = (m: BbMapPick, size: BbSize = 1): MapId => (m !== 'random' ? m : size >= 2 && Math.random() < 0.35 ? pick(BIG_MAPS) : pick(SMALL_MAPS))
 export type BbRoom = { bid: string; host: string; size: BbSize; map: BbMapPick; seats: string[]; looks: Record<string, CritterLook> }
 export type BbOffer = { bid: string; host: string; size: BbSize; map: BbMapPick; seen: number; count: number }
 // players = 경기 자리 [A0, (A1), B0, (B1)] — 사람 id 또는 null(CPU)
@@ -166,7 +168,7 @@ export function useBombRooms(opts: {
     if (!me || roomRef.current || sessionRef.current) return
     const bid = `bb-${me.slice(0, 6)}-${Date.now()}`
     if (solo) {
-      begin({ bid, hostId: me, size, map: resolveMap(map), players: bbPlayersOf(size, [me]), seed: Math.floor(Math.random() * 1e9), startAt: optsRef.current.serverNow() + 2500, looks: myLooks() })
+      begin({ bid, hostId: me, size, map: resolveMap(map, size), players: bbPlayersOf(size, [me]), seed: Math.floor(Math.random() * 1e9), startAt: optsRef.current.serverNow() + 2500, looks: myLooks() })
       return
     }
     const r: BbRoom = { bid, host: me, size, map, seats: [me], looks: myLooks() }
@@ -218,7 +220,7 @@ export function useBombRooms(opts: {
     const seed = Math.floor(Math.random() * 1e9)
     const startAt = optsRef.current.serverNow() + START_DELAY_MS
     const looks = { ...r.looks, ...myLooks() }
-    const map = resolveMap(r.map)
+    const map = resolveMap(r.map, r.size)
     send({ type: 'start', bid: r.bid, hostId: me, size: r.size, map, players, seed, startAt, looks })
     begin({ bid: r.bid, hostId: me, size: r.size, map, players, seed, startAt, looks })
      

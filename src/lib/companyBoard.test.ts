@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest'
+import { CARDS, LAPS, NIGHT, N_TILES, SALARY, START_CASH, TILES, TRIP, act, assets, autoAct, canAct, current, isStale, newBoard, tollOf, workMsBetween, type BoardState } from './companyBoard'
+
+const T0 = Date.UTC(2026, 11, 1, 1, 0) // 2026-12-01(화) 10:00 KST
+const ids = ['a', 'b', 'c']
+// 원하는 칸까지 가게 주사위를 맞춰 준다(2~12)
+const dice = (s: BoardState, to: number): [number, number] => { const n = ((to - current(s).pos + N_TILES) % N_TILES) || N_TILES; const d1 = Math.min(6, Math.max(1, n - 6)); return [d1, n - d1] }
+const roll = (s: BoardState, to: number) => { const [d1, d2] = dice(s, to); return act(s, current(s).id, { kind: 'roll', d1, d2 }, T0) }
+
+describe('회사 한 바퀴', () => {
+  it('판은 24칸, 모서리·카드·장소 개수', () => {
+    expect(TILES.length).toBe(24)
+    expect(TILES.filter(t => t.kind === 'place').length).toBe(16)
+    expect(TILES.filter(t => t.kind === 'card').length).toBe(4)
+  })
+  it('내 차례에만 움직이고, 빈 장소에 서면 살 수 있다 → 사면 다음 사람 차례', () => {
+    let s = newBoard(ids, T0)
+    expect(canAct(s, 'b')).toBe(false)
+    expect(act(s, 'b', { kind: 'roll', d1: 1, d2: 1 }, T0)).toBe(s) // 남의 차례엔 그대로
+    s = roll(s, 2) // 탕비실(120)
+    expect(s.phase).toBe('buy')
+    s = act(s, 'a', { kind: 'buy' }, T0)
+    expect(s.owners[2]).toEqual({ id: 'a', lv: 0 })
+    expect(s.players[0].cash).toBe(START_CASH - 120)
+    expect(current(s).id).toBe('b')
+  })
+  it('남의 장소에 서면 통행료, 같은 구역 독점이면 2배', () => {
+    let s = newBoard(ids, T0)
+    s = roll(s, 2); s = act(s, 'a', { kind: 'buy' }, T0) // a 탕비실
+    s = roll(s, 2) // b 탕비실 → 통행료
+    expect(s.players[1].cash).toBe(START_CASH - tollOf(120, 0, false))
+    expect(s.players[0].cash).toBe(START_CASH - 120 + tollOf(120, 0, false))
+    expect(tollOf(120, 0, true)).toBe(tollOf(120, 0, false) * 2)
+  })
+  it('출근을 지나면 월급, 3바퀴 다 돌면 판 끝·자산 1위 우승', () => {
+    let s = newBoard(['a'], T0)
+    s = roll(s, 0)
+    expect(s.players[0].cash).toBe(START_CASH + SALARY)
+    expect(s.players[0].laps).toBe(1)
+    s = roll(s, 0); s = roll(s, 0)
+    expect(s.phase).toBe('over')
+    expect(s.winner).toBe('a')
+    expect(s.players[0].laps).toBe(LAPS)
+  })
+  it('야근 칸 → 다음 차례 한 번 쉼', () => {
+    let s = newBoard(['a', 'b'], T0)
+    s = roll(s, NIGHT)
+    expect(s.players[0].skip).toBe(1)
+    s = roll(s, 1); if (s.phase === 'buy') s = act(s, 'b', { kind: 'pass' }, T0)
+    expect(current(s).id).toBe('b') // a는 쉼
+    expect(s.players[0].skip).toBe(0)
+  })
+  it('출장 칸 → 고른 칸으로(출근 지나면 월급)', () => {
+    let s = newBoard(['a', 'b'], T0)
+    s = roll(s, 12); s = roll(s, 12) // 둘 다 연차(쉼)
+    s = { ...s, players: s.players.map(p => ({ ...p, skip: 0, pos: 12 })), turn: 0, phase: 'roll' }
+    s = act(s, 'a', { kind: 'roll', d1: 3, d2: 3 }, T0) // 18 출장
+    expect(s.phase).toBe('trip')
+    s = act(s, 'a', { kind: 'trip', to: 2 }, T0)
+    expect(s.players[0].pos).toBe(2)
+    expect(s.players[0].laps).toBe(1)
+    expect(s.phase).toBe('buy')
+    expect(TRIP).toBe(18)
+  })
+  it('돈이 모자라면 파산, 혼자 남으면 판 끝', () => {
+    let s = newBoard(['a', 'b'], T0)
+    s.owners[23] = { id: 'b', lv: 2 }; s.owners[22] = { id: 'b', lv: 2 }
+    s.players[0].cash = 50
+    s = roll(s, 23)
+    expect(s.players[0].out).toBe(true)
+    expect(s.phase).toBe('over')
+    expect(s.winner).toBe('b')
+  })
+  it('결재 카드는 12종, 어떤 카드든 상태가 깨지지 않는다(200판 무작위 진행)', () => {
+    expect(CARDS.length).toBe(12)
+    let x = 7
+    const rnd = () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648 }
+    for (let g = 0; g < 200; g++) {
+      let s = newBoard(['a', 'b', 'c', 'd', 'e'], T0)
+      for (let i = 0; i < 400 && s.phase !== 'over'; i++) {
+        const p = current(s)
+        if (s.phase === 'roll') s = act(s, p.id, { kind: 'roll', d1: 1 + Math.floor(rnd() * 6), d2: 1 + Math.floor(rnd() * 6) }, T0)
+        else if (s.phase === 'buy') s = act(s, p.id, { kind: rnd() < 0.7 ? 'buy' : 'pass' }, T0)
+        else if (s.phase === 'trip') s = act(s, p.id, { kind: 'trip', to: Math.floor(rnd() * 18) }, T0)
+        for (const q of s.players) { expect(q.pos).toBeGreaterThanOrEqual(0); expect(q.pos).toBeLessThan(24) }
+      }
+      expect(s.phase, `판 ${g}`).toBe('over')
+      expect(s.winner).not.toBeNull()
+      for (const q of s.players) if (!q.out) expect(assets(s, q.id)).toBeGreaterThanOrEqual(0)
+    }
+  })
+  it('근무시간(평일 9~18시)만 세서 4시간 멈추면 자동 진행', () => {
+    expect(workMsBetween(T0, T0 + 3600_000)).toBe(3600_000)
+    const fri17 = Date.UTC(2026, 11, 4, 8, 0) // 금 17:00 KST
+    const mon12 = Date.UTC(2026, 11, 7, 3, 0) // 월 12:00 KST
+    expect(workMsBetween(fri17, mon12)).toBe(4 * 3600_000) // 금 1시간 + 월 3시간
+    let s = newBoard(['a', 'b'], T0)
+    expect(isStale(s, T0 + 3 * 3600_000)).toBe(false)
+    const later = T0 + 4 * 3600_000 + 1
+    s = autoAct(s, later, () => 0.5)
+    expect(current(s).id).toBe('b')
+    expect(s.log[s.log.length - 1].text).toContain('자동')
+  })
+})
