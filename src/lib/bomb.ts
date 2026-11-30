@@ -85,6 +85,13 @@ export const TURTLE_SPEED = 2.4 // 느린 거북이 — 기본(3.4)보다 느림
 export const PIRATE_SPEED = 6.4 // 빠른 해적거북이 — 속도 최대치 근처
 export const RIDE_SHIELD_SEC = 1.2 // 탈것을 잃은 직후 무적
 export const POISON_SEC = 7 // 독: 방향키가 거꾸로 되는 시간
+// 👑 보스전(2026-11-30): 보스 1명(B팀) vs 나머지 전원(A팀). 보스는 목숨 3개·처음부터 폭탄 넉넉, 맞으면 목숨 하나 + 잠깐 무적.
+// 마지막 목숨까지 잃으면 보통처럼 유령(구해 줄 팀원 없음) → 상대가 닿거나 시간이 다 되면 탈락. 제한 시간까지 버티면 보스 승.
+export const BOSS_LIVES = 3
+export const BOSS_RANGE = 3
+export const BOSS_BOMBS = 3
+export const BOSS_SPEED_LV = 1
+export const BOSS_SHIELD_SEC = 2
 const OPPOSITE: Record<Dir, Dir> = { up: 'down', down: 'up', left: 'right', right: 'left' }
 
 export interface BombPlayer {
@@ -108,6 +115,7 @@ export interface BombPlayer {
   pc: number // 마지막으로 나온 순간이동 문 칸(-1 = 없음) — 그 칸을 벗어나야 다시 탈 수 있다
   ride: Ride // 탄 탈것
   revUntil: number // 이 시각까지 독(방향 거꾸로)
+  lives: number // 남은 목숨(보통 1, 보스 3)
 }
 
 export interface Bomb {
@@ -163,6 +171,7 @@ export interface BombState {
   winner: Team | 'draw' | null
   endedAt: number | null
   events: BombEvent[] // 이번 step에서 생긴 일 (효과음·연출용, 화면이 읽고 비움)
+  boss: string | null // 👑 보스전이면 보스 id
 }
 
 export type BombEvent =
@@ -176,6 +185,7 @@ export type BombEvent =
   | { kind: 'end'; winner: Team | 'draw' }
   | { kind: 'warp'; id: string }
   | { kind: 'unride'; id: string; by: string } // 탈것을 타고 있다가 맞음 -> 탈것만 사라짐
+  | { kind: 'bosshit'; id: string; by: string; left: number } // 보스가 맞아 목숨 하나 잃음
 
 export const idx = (s: { cols: number }, cx: number, cy: number) => cy * s.cols + cx
 
@@ -212,6 +222,7 @@ function spawnsFor(cols: number, rows: number, n: number): [number, number][] {
 export interface Seat {
   id: string
   team: Team
+  boss?: boolean
 }
 
 export interface BoardOpts {
@@ -305,14 +316,17 @@ export function newBombState(seed: number, players: (string | Seat)[], blockRate
   const startRange = map === 'candy' ? 2 : 1
   const ps: BombPlayer[] = seats.map((st, i) => {
     const [sx, sy] = spawns[i % spawns.length]
+    const boss = !!st.boss && mode === 'versus'
     return {
-      id: st.id, team: st.team, x: sx, y: sy, dir: 'down', moving: false, range: startRange, maxBombs: 1, speedLv: 0,
-      status: 'alive', ghostUntil: 0, shieldUntil: 0, spawnX: sx, spawnY: sy, hits: 0, rescues: 0, pops: 0, pc: -1, ride: 0, revUntil: 0,
+      id: st.id, team: st.team, x: sx, y: sy, dir: 'down', moving: false,
+      range: boss ? Math.max(BOSS_RANGE, startRange + 1) : startRange, maxBombs: boss ? BOSS_BOMBS : 1, speedLv: boss ? BOSS_SPEED_LV : 0,
+      status: 'alive', ghostUntil: 0, shieldUntil: 0, spawnX: sx, spawnY: sy, hits: 0, rescues: 0, pops: 0, pc: -1, ride: 0, revUntil: 0, lives: boss ? BOSS_LIVES : 1,
     }
   })
   return {
     mode, map, cols, rows, ice, portals, alt, t: 0, grid, hidden, items: {}, bombs: [], flames: [], players: ps, nextBombId: 1, blocksLeft: blocks, gridVersion: 0,
     timeLimit: mode === 'versus' ? (isBigMap(map) ? VERSUS_SEC_HUGE : seats.length > 4 ? VERSUS_SEC_BIG : VERSUS_SEC) : 0, winner: null, endedAt: null, events: [],
+    boss: mode === 'versus' ? seats.find(st => st.boss)?.id ?? null : null,
   }
 }
 
@@ -505,6 +519,14 @@ export function placeBomb(s: BombState, p: BombPlayer) {
 // 한 사람 맞음 처리 (실시간 대전에서 "내가 맞았다" 소식을 받았을 때도 이걸 부른다)
 export function hitPlayer(s: BombState, p: BombPlayer, by: string) {
   if (p.status !== 'alive' || s.t < p.shieldUntil) return false
+  if ((p.lives ?? 1) > 1) {
+    // 보스: 목숨 하나 + 잠깐 무적(탈것은 그대로)
+    p.lives -= 1
+    p.hits++
+    p.shieldUntil = s.t + BOSS_SHIELD_SEC
+    s.events.push({ kind: 'bosshit', id: p.id, by, left: p.lives })
+    return true
+  }
   if (p.ride) {
     // 탈것이 대신 맞는다
     p.ride = 0
@@ -633,7 +655,11 @@ export function stepBomb(s: BombState, inputs: Record<string, BombInput>, dt: nu
   if (a === 0 && b === 0) w = 'draw'
   else if (a === 0) w = 'B'
   else if (b === 0) w = 'A'
-  else if (s.timeLimit && s.t >= s.timeLimit) {
+  else if (s.timeLimit && s.t >= s.timeLimit && s.boss) {
+    // 보스전: 시간까지 버티면 보스 승
+    const bt = s.players.find(p => p.id === s.boss)?.team ?? 'B'
+    w = standing(bt) > 0 ? bt : bt === 'A' ? 'B' : 'A'
+  } else if (s.timeLimit && s.t >= s.timeLimit) {
     const sa = standing('A')
     const sb = standing('B')
     w = sa === sb ? 'draw' : sa > sb ? 'A' : 'B'

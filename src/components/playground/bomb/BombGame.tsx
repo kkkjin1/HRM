@@ -40,10 +40,12 @@ export default function BombGame(props: {
   }, [deliver, setRelayListener])
 
   const seats = useMemo<ArenaSeat[]>(() => dedupeNames(ses.players.map((id, i) => {
-    const team = i < ses.size ? 'A' : 'B'
-    if (id) return { id, name: props.nickOf(id), look: ses.looks[id] ?? fallbackLook(id), team, cpu: false }
+    // 👑 보스전: 마지막 자리가 보스(B), 나머지는 전부 A
+    const boss = !!ses.boss && i === ses.players.length - 1
+    const team = ses.boss ? (boss ? 'B' : 'A') : i < ses.size ? 'A' : 'B'
+    if (id) return { id, name: props.nickOf(id), look: ses.looks[id] ?? fallbackLook(id), team, cpu: false, boss }
     const c = cpuLook(ses.seed + i * 977)
-    return { id: `cpu-${i}`, name: c.name, look: c.look, team, cpu: true }
+    return { id: `cpu-${i}`, name: boss ? `${c.name} 보스` : c.name, look: c.look, team, cpu: true, boss }
     // 판 하나 동안 고정
     // eslint-disable-next-line react-hooks/exhaustive-deps
   })), [ses.bid])
@@ -60,7 +62,7 @@ export default function BombGame(props: {
 
   // 창 모드↔풀화면 전환에도 경기가 이어지게 판은 늘 같은 자리(kept.layer)에 그린다(2026-11-26)
   const ready = offset !== null && !(role && !net)
-  const title = `🧨 폭탄 놀이터 · ${ses.size}:${ses.size}${humans > 1 ? '' : ' · CPU전'}`
+  const title = `🧨 폭탄 놀이터 · ${ses.boss ? '👑 보스전' : `${ses.size}:${ses.size}`}${humans > 1 ? '' : ' · CPU전'}`
   const kept = useKeptMount(ready ? (
     <BombArena
       mode="versus" map={ses.map} seats={seats} myId={myId} seed={ses.seed} startAt={ses.startAt} offset={offset!} net={net}
@@ -83,7 +85,7 @@ export default function BombGame(props: {
     <div className="fixed inset-0 z-[300] flex items-center justify-center bg-[#0B1220]" style={FULL_OVERLAY_STYLE}>
       <div style={{ width: boxW * scale, height: boxH * scale }}>
         <div ref={boxRef} className="rounded-2xl bg-[#FFF8EF] p-3 shadow-2xl" style={{ width: boxW, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
-          <p className="mb-2 text-[17px] font-extrabold text-[#3d2b2b]">🧨 폭탄 놀이터 · {ses.size}:{ses.size} · {MAPS[ses.map].emoji} {MAPS[ses.map].name}{humans > 1 ? '' : ' · CPU전'}</p>
+          <p className="mb-2 text-[17px] font-extrabold text-[#3d2b2b]">🧨 폭탄 놀이터 · {ses.boss ? '👑 보스전' : `${ses.size}:${ses.size}`} · {MAPS[ses.map].emoji} {MAPS[ses.map].name}{humans > 1 ? '' : ' · CPU전'}</p>
           {ready ? kept.slot : <p className="py-20 text-center text-[14px] text-[#7a6a60]">연결하는 중…</p>}
         </div>
       </div>

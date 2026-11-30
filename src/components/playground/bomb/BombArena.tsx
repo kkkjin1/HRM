@@ -42,6 +42,7 @@ export interface ArenaSeat {
   look: CritterLook
   team: Team
   cpu: boolean
+  boss?: boolean // 👑 보스전 보스
 }
 
 export interface BombNetCtl {
@@ -81,7 +82,7 @@ export default function BombArena(props: {
   const offset = props.offset ?? 0
   const [startAt] = useState(() => props.startAt ?? Date.now() + offset + (mode === 'versus' ? 2500 : 0))
   const [initial] = useState(() => {
-    const s = newBombState(seed, seats.map(st => ({ id: st.id, team: st.team })), 0.72, mode, props.map ?? 'forest')
+    const s = newBombState(seed, seats.map(st => ({ id: st.id, team: st.team, boss: st.boss })), 0.72, mode, props.map ?? 'forest')
     props.prepare?.(s)
     return s
   })
@@ -189,8 +190,9 @@ export default function BombArena(props: {
         if (ev.kind === 'pickup' && p && (p.id === myId || ev.item === 'poison' || ev.item === 'turtle' || ev.item === 'pirate')) addFx(p, ITEM_NAME[ev.item], ev.item === 'poison' ? '#3f8f2f' : '#2f9e5a')
         if (ev.kind === 'unride' && p) addFx(p, '💨 탈것이 대신 맞음!', '#c9772b')
         if (ev.kind === 'warp' && p) addFx(p, '✨ 슝!', '#2f9e8a')
-        if (role === 'host' && (ev.kind === 'place' || ev.kind === 'hit' || ev.kind === 'unride' || ev.kind === 'pickup' || ev.kind === 'rescue' || ev.kind === 'pop' || ev.kind === 'end' || ev.kind === 'timeout')) urgentWorld = true
-        if (role === 'guest' && (ev.kind === 'hit' || ev.kind === 'unride') && ev.id === myId) {
+        if (ev.kind === 'bosshit' && p) { addFx(p, `👑 −1 · ${'♥'.repeat(ev.left)}`, '#dc2626'); shakeUntil.current = s.t + 0.3 }
+        if (role === 'host' && (ev.kind === 'place' || ev.kind === 'hit' || ev.kind === 'unride' || ev.kind === 'bosshit' || ev.kind === 'pickup' || ev.kind === 'rescue' || ev.kind === 'pop' || ev.kind === 'end' || ev.kind === 'timeout')) urgentWorld = true
+        if (role === 'guest' && (ev.kind === 'hit' || ev.kind === 'unride' || ev.kind === 'bosshit') && ev.id === myId) {
           guest.hitAt = s.t
           net?.send({ k: 'h', id: myId, by: ev.by, at: s.t })
         }
@@ -455,9 +457,11 @@ export default function BombArena(props: {
               const poisoned = !ghost && bs.t < (p.revUntil ?? 0)
               const isMe = p.id === myId
               const tc = TEAM_COLOR[p.team]
+              const boss = p.id === bs.boss
+              const sz = boss ? 1.7 : 1.2 // 보스는 크게
               return (
                 <div key={p.id} style={{ position: 'absolute', left: d.x * T + T / 2, top: d.y * T + T - 2, zIndex: Math.round(d.y) * 10 + 6, pointerEvents: 'none', opacity: dim ? 0.35 : 1 }}>
-                  {versus && <div style={{ position: 'absolute', left: -15, top: -7, width: 30, height: 10, borderRadius: 99, border: `2.5px solid ${tc.main}`, opacity: ghost ? 0.4 : 0.85 }} />}
+                  {versus && <div style={{ position: 'absolute', left: boss ? -21 : -15, top: boss ? -9 : -7, width: boss ? 42 : 30, height: boss ? 14 : 10, borderRadius: 99, border: `${boss ? 3.5 : 2.5}px solid ${tc.main}`, opacity: ghost ? 0.4 : 0.85 }} />}
                   <div
                     style={{
                       position: 'absolute', left: 0, top: 0, transform: 'translate(-50%, -96%)',
@@ -468,17 +472,17 @@ export default function BombArena(props: {
                     <div style={{ transform: p.dir === 'left' ? 'scaleX(-1)' : undefined, position: 'relative' }}>
                       {riding && <Mount kind={p.ride} moving={p.moving} />}
                       <div className={ghost ? 'ba-ghost' : p.moving && !riding ? 'ba-walk' : undefined} style={riding ? { transform: 'translateY(-12px)', position: 'relative' } : undefined}>
-                        <Critter look={st.look} size={T * 1.2} animate={!p.moving && !ghost} />
+                        <Critter look={st.look} size={T * sz} animate={!p.moving && !ghost} />
                       </div>
                     </div>
                   </div>
                   {(versus || !isMe) && (
-                    <div style={{ position: 'absolute', left: 0, top: -T * 1.42, transform: 'translateX(-50%)', whiteSpace: 'nowrap', fontSize: 10.5, fontWeight: 800, padding: '1px 6px', borderRadius: 99, background: isMe ? tc.main : '#ffffffe6', color: isMe ? '#fff' : '#3d2b2b', border: `1.5px solid ${tc.main}` }}>
-                      {isMe ? '나' : st.name}{st.cpu ? ' 🤖' : ''}
+                    <div style={{ position: 'absolute', left: 0, top: -T * (sz + 0.22), transform: 'translateX(-50%)', whiteSpace: 'nowrap', fontSize: 10.5, fontWeight: 800, padding: '1px 6px', borderRadius: 99, background: isMe ? tc.main : '#ffffffe6', color: isMe ? '#fff' : '#3d2b2b', border: `1.5px solid ${tc.main}` }}>
+                      {boss ? '👑 ' : ''}{isMe ? '나' : st.name}{st.cpu ? ' 🤖' : ''}{boss && !ghost ? <span style={{ color: isMe ? '#fff' : '#dc2626', marginLeft: 4 }}>{'♥'.repeat(Math.max(0, p.lives ?? 1))}</span> : null}
                     </div>
                   )}
                   {ghost && versus && (
-                    <div className="ba-help" style={{ position: 'absolute', left: 0, top: -T * 1.95, transform: 'translateX(-50%)', whiteSpace: 'nowrap', fontSize: 11, fontWeight: 800, color: tc.main }}>
+                    <div className="ba-help" style={{ position: 'absolute', left: 0, top: -T * (sz + 0.75), transform: 'translateX(-50%)', whiteSpace: 'nowrap', fontSize: 11, fontWeight: 800, color: tc.main }}>
                       구해줘! {Math.max(0, Math.ceil(p.ghostUntil - bs.t))}
                     </div>
                   )}
@@ -545,7 +549,9 @@ export default function BombArena(props: {
             {(['A', 'B'] as Team[]).map(t => {
               const ps = s.players.filter(p => p.team === t)
               const alive = ps.filter(p => p.status === 'alive').length
-              return <Pill key={t} tone={t === 'A' ? 'blue' : 'red'}><span className="h-2 w-2 rounded-full" style={{ background: TEAM_COLOR[t].main }} />{TEAM_COLOR[t].name} {alive}/{ps.length}</Pill>
+              const bp = s.boss ? ps.find(p => p.id === s.boss) : undefined
+              if (bp) return <Pill key={t} tone="red">👑 보스 {bp.status === 'alive' ? '♥'.repeat(bp.lives) : '👻'}</Pill>
+              return <Pill key={t} tone={t === 'A' ? 'blue' : 'red'}><span className="h-2 w-2 rounded-full" style={{ background: TEAM_COLOR[t].main }} />{s.boss ? '모두' : TEAM_COLOR[t].name} {alive}/{ps.length}</Pill>
             })}
           </>
         ) : (
@@ -712,7 +718,7 @@ function ResultPanel({ s, seats, myId, done, lost, note, onRestart, onExit, exit
         seat && <div className="critter-bob"><Critter look={seat.look} size={110} /></div>
       )}
       <div style={{ fontSize: 26, fontWeight: 900 }}>{title}</div>
-      {s.winner && s.winner !== 'draw' && <div style={{ fontSize: 15, fontWeight: 800, color: TEAM_COLOR[s.winner].main }}>{TEAM_COLOR[s.winner].name} 승</div>}
+      {s.winner && s.winner !== 'draw' && <div style={{ fontSize: 15, fontWeight: 800, color: TEAM_COLOR[s.winner].main }}>{s.boss ? (s.players.find(p => p.id === s.boss)?.team === s.winner ? '👑 보스 승' : '보스 쓰러뜨림! 모두 승') : `${TEAM_COLOR[s.winner].name} 승`}</div>}
       {done !== null && me && <div style={{ fontSize: 16 }}>⏱ {fmt(done, true)} · 💥 맞은 횟수 {me.hits}</div>}
       {s.mode === 'versus' && (
         <table style={{ fontSize: 13, borderCollapse: 'collapse', background: '#fff', borderRadius: 12, overflow: 'hidden', boxShadow: '0 2px 8px rgba(0,0,0,.08)' }}>

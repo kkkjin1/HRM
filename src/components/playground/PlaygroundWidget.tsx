@@ -514,6 +514,7 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
   const [bombLobby, setBombLobby] = useState(false)
   const [bombPractice, setBombPractice] = useState(false)
   const [bbSize, setBbSize] = useState<BbSize>(2)
+  const [bbBossMode, setBbBossMode] = useState(false) // 👑 보스전 고름
   const [bbMap, setBbMap] = useState<BbMapPick>('random')
   const [practiceMap, setPracticeMap] = useState<(typeof BB_MAP_ORDER)[number]>('forest')
   const afterCloset = useRef<((look: CritterLook) => void) | null>(null) // 처음 고른 뒤 이어서 할 일(방 참가 등)
@@ -1701,18 +1702,20 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
               </div>
               <div className="flex gap-1 rounded-xl bg-[#F1F5F9] p-1">
                 {([1, 2, 3] as const).map(n => (
-                  <button key={n} type="button" onMouseDown={e => e.preventDefault()} onClick={() => setBbSize(n)}
-                    className={`flex-1 rounded-lg py-1 text-[11.5px] font-bold ${bbSize === n ? 'bg-white text-[#0F172A] shadow-sm' : 'text-[#64748B]'}`}>{n}:{n}{n === 3 ? ' 넓은 맵' : ''}</button>
+                  <button key={n} type="button" onMouseDown={e => e.preventDefault()} onClick={() => { setBbSize(n); setBbBossMode(false) }}
+                    className={`flex-1 rounded-lg py-1 text-[11.5px] font-bold ${bbSize === n && !bbBossMode ? 'bg-white text-[#0F172A] shadow-sm' : 'text-[#64748B]'}`}>{n}:{n}{n === 3 ? ' 넓은 맵' : ''}</button>
                 ))}
+                <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => setBbBossMode(true)}
+                  className={`flex-1 rounded-lg py-1 text-[11.5px] font-bold ${bbBossMode ? 'bg-white text-[#B45309] shadow-sm' : 'text-[#64748B]'}`}>👑 보스전</button>
               </div>
               <BbMapPicker value={bbMap} onChange={setBbMap} />
               </>}
               right={<>
-                <p className="text-[10.5px] leading-relaxed text-[#64748B]">방향키 이동 · Space 폭탄(2.5초 뒤 십자로 펑) · 맞으면 유령 — 같은 팀이 닿으면 부활, 상대가 닿으면 탈락 · 상대 팀을 모두 유령으로 만들면 승리</p>
-                <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => { bb.openRoom(bbSize, false, bbMap); setBombLobby(false) }}
+                <p className="text-[10.5px] leading-relaxed text-[#64748B]">{bbBossMode ? '👑 큰 보스(목숨 3개) 1명 vs 나머지 모두 · 시간까지 버티면 보스 승' : '방향키 이동 · Space 폭탄(2.5초 뒤 십자로 펑) · 맞으면 유령 — 같은 팀이 닿으면 부활, 상대가 닿으면 탈락 · 상대 팀을 모두 유령으로 만들면 승리'}</p>
+                <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => { bb.openRoom(bbSize, false, bbMap, bbBossMode ? 'random' : undefined); setBombLobby(false) }}
                   className="rounded-xl bg-[#0F172A] px-3 py-2 text-left font-semibold text-white transition-colors hover:bg-[#1E293B]">👥 방 열기 <span className="font-normal text-white/60">· 팀원 모집, 빈자리는 CPU</span></button>
-                <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => { bb.openRoom(bbSize, true, bbMap); setBombLobby(false) }}
-                  className="rounded-xl bg-[#F1F5F9] px-3 py-2 text-left font-semibold text-[#0F172A] transition-colors hover:bg-[#E2E8F0]">🤖 CPU랑 바로{bbSize > 1 ? ` (나+CPU ${bbSize - 1} vs CPU ${bbSize})` : ''}</button>
+                <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => { bb.openRoom(bbSize, true, bbMap, bbBossMode ? 'cpu' : undefined); setBombLobby(false) }}
+                  className="rounded-xl bg-[#F1F5F9] px-3 py-2 text-left font-semibold text-[#0F172A] transition-colors hover:bg-[#E2E8F0]">🤖 CPU랑 바로{bbBossMode ? ' (나+CPU vs 👑 CPU 보스)' : bbSize > 1 ? ` (나+CPU ${bbSize - 1} vs CPU ${bbSize})` : ''}</button>
                 <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => { setPracticeMap(bbMap === 'random' ? BB_MAP_ORDER[Math.floor(Math.random() * BB_MAP_ORDER.length)] : bbMap); setBombPractice(true); setBombLobby(false) }}
                   className="rounded-xl bg-[#FFF1E8] px-3 py-2 text-left font-semibold text-[#C2410C] transition-colors hover:bg-[#FFE4D6]">🎯 혼자 연습판 <span className="font-normal text-[#C2410C]/70">· 상자 다 부수기</span></button>
                 <p className="text-[10px] text-[#94A3B8]">지금 운동장 연 팀원 {Math.max(0, online.size - 1)}명</p>
@@ -1721,10 +1724,33 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
 
           {bb.room && !bb.session && myId && (
             <PgModal icon="🧨" iconBg="#FFE4D6"
-              title={`폭탄 놀이터 ${bb.room.size}:${bb.room.size}${bb.room.size === 1 ? '' : ' 팀전'}`}
+              title={bb.room.boss ? '폭탄 놀이터 👑 보스전' : `폭탄 놀이터 ${bb.room.size}:${bb.room.size}${bb.room.size === 1 ? '' : ' 팀전'}`}
               sub={bb.room.map === 'random' ? '🎲 맵 무작위' : `${BB_MAPS[bb.room.map].emoji} ${BB_MAPS[bb.room.map].name}`}
               left={<>
-                <p className="text-[11px] text-[#64748B]">{bb.room.host === myId ? '팀원이 참가하면 아래에 보여요 · 빈자리는 CPU가 채워요 · 이름을 누르면 옆 자리와 팀이 바뀌어요 · 끌어서 원하는 칸에 놓아도 돼요' : `${displayName(memberMap.get(bb.room.host))}님이 시작하기를 기다리는 중…`}</p>
+                <p className="text-[11px] text-[#64748B]">{bb.room.host === myId ? (bb.room.boss ? '이름을 누르면 그 사람이 👑 보스' : '팀원이 참가하면 아래에 보여요 · 빈자리는 CPU가 채워요 · 이름을 누르면 옆 자리와 팀이 바뀌어요 · 끌어서 원하는 칸에 놓아도 돼요') : `${displayName(memberMap.get(bb.room.host))}님이 시작하기를 기다리는 중…`}</p>
+              {bb.room.boss ? (
+                <>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {bb.room.seats.filter(Boolean).map(seat => {
+                      const isBoss = bb.room!.boss === seat
+                      const lk = bb.room!.looks[seat]
+                      return (
+                        <button key={seat} type="button" disabled={bb.room!.host !== myId} onMouseDown={e => e.preventDefault()} onClick={() => bb.setRoomBoss(isBoss ? 'random' : seat)}
+                          className="flex items-center gap-2 rounded-xl border px-2 py-1 text-left" style={{ borderColor: isBoss ? '#F59E0B' : '#E2E8F0', background: isBoss ? '#FEF3C7' : '#fff' }}>
+                          {lk ? <Critter look={lk} size={30} animate={false} /> : <span className="flex h-[34px] w-[30px] items-center justify-center text-[16px]">🙂</span>}
+                          <span className="font-semibold text-[#0F172A]">{isBoss ? '👑 ' : ''}{displayName(memberMap.get(seat))}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div className="flex gap-1 rounded-xl bg-[#F1F5F9] p-1">
+                    {([['random', '🎲 랜덤 보스'], ['cpu', '🤖 CPU 보스']] as const).map(([k, label]) => (
+                      <button key={k} type="button" disabled={bb.room!.host !== myId} onMouseDown={e => e.preventDefault()} onClick={() => bb.setRoomBoss(k)}
+                        className={`flex-1 rounded-lg py-1 text-[11.5px] font-bold ${bb.room!.boss === k ? 'bg-white text-[#B45309] shadow-sm' : 'text-[#64748B]'}`}>{label}</button>
+                    ))}
+                  </div>
+                </>
+              ) : (
               <div className="grid grid-cols-2 gap-1.5">
                 {Array.from({ length: bbSeatsOf(bb.room.size) }, (_, i) => {
                   const seat = bb.room!.seats[i] || null
@@ -1741,11 +1767,12 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
                   )
                 })}
               </div>
+              )}
                 {bbDrag.ghost}
                 {bb.room.host === myId && <BbMapPicker value={bb.room.map} onChange={bb.setRoomMap} />}
               </>}
               right={<>
-                <p className="text-[10.5px] leading-relaxed text-[#64748B]">{bb.room.host === myId ? '사람이 다 모이면 시작하세요 · 빈자리는 CPU가 채워요' : '방장이 시작하면 바로 경기가 열려요'}</p>
+                <p className="text-[10.5px] leading-relaxed text-[#64748B]">{bb.room.boss ? '👑 보스(목숨 3개) vs 모두 · 시간까지 버티면 보스 승' : bb.room.host === myId ? '사람이 다 모이면 시작하세요 · 빈자리는 CPU가 채워요' : '방장이 시작하면 바로 경기가 열려요'}</p>
                 {bb.room.host === myId && (
                   <button type="button" onMouseDown={e => e.preventDefault()} onClick={bb.start} className="rounded-xl bg-[#0F172A] px-3 py-2.5 text-[13px] font-extrabold text-white hover:bg-[#1E293B]">▶ 시작</button>
                 )}
@@ -1759,7 +1786,7 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
                 <div key={o.bid} className="flex items-center gap-3 rounded-2xl bg-[#0F172A] py-2 pl-2.5 pr-2 text-white shadow-[0_18px_40px_-12px_rgba(15,23,42,0.6)] ring-1 ring-white/10" style={{ animation: 'pg-toast 220ms ease-out' }}>
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FF8A5C] text-[18px]">🧨</span>
                   <div className="leading-tight">
-                    <p className="text-[12.5px] font-bold">{displayName(memberMap.get(o.host))}님이 폭탄 놀이터 {o.size}:{o.size} 모집 중</p>
+                    <p className="text-[12.5px] font-bold">{displayName(memberMap.get(o.host))}님이 폭탄 놀이터 {o.boss ? '👑 보스전' : `${o.size}:${o.size}`} 모집 중</p>
                     <p className="text-[11px] text-white/65">{o.count}/{bbSeatsOf(o.size)}명 · {o.map === 'random' ? '🎲 맵 무작위' : `${BB_MAPS[o.map].emoji} ${BB_MAPS[o.map].name}`} · 빈자리는 CPU</p>
                   </div>
                   <button type="button" disabled={o.count >= bbSeatsOf(o.size)} onMouseDown={e => e.preventDefault()} onClick={() => { setLobbyOpen(false); setBombLobby(false); withLook(look => bb.join(o, look)) }}
