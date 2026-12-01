@@ -2,15 +2,23 @@
 
 // 홈 "한 판" 카드의 🎲 회사 한 바퀴 탭 — 상태 한 줄 + 큰 버튼 하나, 판은 모달에서(2026-11-30, 🎯 한 발 자리).
 // v2: 멤버를 골라 판을 여러 개 — 내가 참가한 판이 둘 이상이면 위에 판 칩, [+ 새 판]은 멤버 고르기.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import CompanyBoardView, { CompanyBoardModal, CompanyBoardSummary, type BoardPeople } from '@/components/CompanyBoardView'
 import { useCompanyBoard } from '@/lib/useCompanyBoard'
 import { LAP_CHOICES, LAPS, canAct, current } from '@/lib/companyBoard'
 
-export default function CompanyBoard() {
+export default function CompanyBoard({ focusId = null }: { focusId?: number | null }) {
   const g = useCompanyBoard()
   const [open, setOpen] = useState(false)
   const [picking, setPicking] = useState(false)
+  // 초대 알림의 [들어가기] — 그 판을 골라 바로 판 창을 연다(판 목록이 아직 안 왔으면 온 뒤에)
+  const [focused, setFocused] = useState<number | null>(null)
+  const focusReady = focusId != null && focusId !== focused && g.games.some(x => x.id === focusId)
+  useEffect(() => {
+    if (!focusReady || focusId == null) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 판 목록을 받은 뒤 한 번만 고른다
+    setFocused(focusId); g.pick(focusId); setOpen(true)
+  }, [focusReady, focusId, g])
   // 모달을 연 동안엔 그 판에 고정, 닫으면 다시 "내 차례인 판 먼저"
   const openBoard = () => { g.pick(g.gameId); setOpen(true) }
   const closeBoard = () => { setOpen(false); g.pick(null) }
