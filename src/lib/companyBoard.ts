@@ -9,7 +9,7 @@
 // - 판은 멤버를 골라 여러 개 동시에(최대 5판) — 참가자만 그 판에 쓸 수 있다
 // - 출발을 지나면 월급 +200. 같은 구역 2칸을 다 가지면 통행료 2배
 // - 판 끝(2026-12-01): ① 파산 — 4명 이상이면 2명, 3명 이하면 1명이 파산하는 순간 ② 바퀴 — 누군가 정한 바퀴(3·5·7, 판 만들 때)를 다 돈 순간
-//   → 남은 사람 중 자산(현금 + 장소 값) 1위 우승
+//   → 남은 사람 중 자산(현금 + 가진 장소 값 + 투자금) 1위 우승
 // - 차례가 평일 근무시간 기준 4시간 넘게 멈추면 다른 참가자 화면에서 자동으로 굴려 준다(사지 않음·출장은 안 감)
 // - fx(2026-12-01): 한 동작에서 일어난 일(주사위·걷기·카드·이동·통행료·소식)을 순서대로 남긴다 — 모든 화면이 같은 순서로 다시 보여 준다
 
@@ -143,13 +143,15 @@ const say = (s: BoardState, now: number, text: string, pay?: Pay, card?: CardPop
 export const current = (s: BoardState) => s.players[s.turn]
 export const monopoly = (s: BoardState, group: number, id: string) =>
   TILES.every((t, i) => t.group !== group || s.owners[i]?.id === id)
-export function assets(s: BoardState, id: string) {
+// 자산 = 현금 + 가진 장소 값(땅값 + 예전 판 꾸미기) + 투자금 — 순위·우승 기준(2026-12-01 화면에도 이 합계를 보인다)
+export function assetParts(s: BoardState, id: string) {
   const p = s.players.find(x => x.id === id)
-  if (!p || p.out) return 0
-  let v = p.cash
-  for (const [k, o] of Object.entries(s.owners)) if (o.id === id) { const t = TILES[Number(k)]; v += (t.price ?? 0) + o.lv * upgradeCost(t.price ?? 0) + (o.inv ?? 0) }
-  return v
+  if (!p || p.out) return { cash: 0, land: 0, inv: 0, total: 0 }
+  let land = 0, inv = 0
+  for (const [k, o] of Object.entries(s.owners)) if (o.id === id) { const t = TILES[Number(k)]; land += (t.price ?? 0) + o.lv * upgradeCost(t.price ?? 0); inv += o.inv ?? 0 }
+  return { cash: p.cash, land, inv, total: p.cash + land + inv }
 }
+export const assets = (s: BoardState, id: string) => assetParts(s, id).total
 
 // ── 결재 카드 ───────────────────────────────────────────────────
 export type Card = { text: string; emoji: string; apply: (s: BoardState, p: BPlayer, now: number, name: (id: string) => string) => void }

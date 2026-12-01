@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CARDS, badgeFrom, LAPS, NIGHT, N_TILES, SALARY, START_CASH, TILES, TRIP, act, assets, autoAct, canAct, current, isStale, newBoard, payHistory, tollOf, tollStats, workMsBetween, type BoardState } from './companyBoard'
+import { CARDS, badgeFrom, LAPS, NIGHT, N_TILES, SALARY, START_CASH, TILES, TRIP, act, assetParts, assets, autoAct, canAct, current, isStale, newBoard, payHistory, tollOf, tollStats, workMsBetween, type BoardState } from './companyBoard'
 
 const T0 = Date.UTC(2026, 11, 1, 1, 0) // 2026-12-01(화) 10:00 KST
 const ids = ['a', 'b', 'c']
@@ -21,6 +21,9 @@ describe('회사 한 바퀴 · 투자', () => {
     expect(s.players[1].cash).toBe(START_CASH - fee)
     expect(s.players[0].cash).toBe(START_CASH - 220 + fee)
     expect(assets(s, 'a')).toBe(s.players[0].cash + 120 + 100)
+    // 우승 기준 = 현금 + 가진 장소 값 + 투자금 (2026-12-01 화면 표시와 같은 값)
+    expect(assetParts(s, 'a')).toEqual({ cash: s.players[0].cash, land: 120, inv: 100, total: s.players[0].cash + 220 })
+    expect(assetParts(s, 'b')).toEqual({ cash: s.players[1].cash, land: 0, inv: 0, total: s.players[1].cash })
   })
   it('투자 합계는 땅 값까지(남은 자리가 50보다 적으면 투자 단계 없음)', () => {
     let s = newBoard(['a', 'b'], T0)

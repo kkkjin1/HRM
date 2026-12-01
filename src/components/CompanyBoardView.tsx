@@ -7,7 +7,7 @@
 // 규칙·상태는 lib/companyBoard.ts.
 
 import { useEffect, useRef, useState } from 'react'
-import { INVEST_STEPS, MAX_LEVEL, N_TILES, TILES, TRIP, assets, bustCount, bustGoal, canAct, current, feeAt, investRoom, lapGoal, lastPay, monopoly, payHistory, tierOf, tollOf, tollStats, GROUP_COLORS, type Action, type BoardState, type Fx, type LogLine, type Pay } from '@/lib/companyBoard'
+import { INVEST_STEPS, MAX_LEVEL, N_TILES, TILES, TRIP, assetParts, assets, bustCount, bustGoal, canAct, current, feeAt, investRoom, lapGoal, lastPay, monopoly, payHistory, tierOf, tollOf, tollStats, GROUP_COLORS, type Action, type BoardState, type Fx, type LogLine, type Pay } from '@/lib/companyBoard'
 
 export type BoardPeople = { nameOf: (id: string) => string; colorOf: (id: string) => string; badgeOf: (id: string) => string }
 
@@ -150,6 +150,7 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
       <div className="flex flex-col items-center gap-3">
         <p className="text-[56px] leading-none">🏆</p>
         <p className="text-[24px] font-black text-[#1C1917]">{s.winner ? people.nameOf(s.winner) : '-'} 우승!</p>
+        {s.winner && <AssetLine s={s} id={s.winner} />}
         {onNewGame && <BigBtn color="#1C1917" onClick={onNewGame}>새 판 하기</BigBtn>}
       </div>
     )
@@ -255,7 +256,11 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
         const idx = same.findIndex(q => q.id === p.id)
         const off = (idx - (same.length - 1) / 2) * 15
         return (
-          <div key={p.id} className="pointer-events-none absolute transition-all duration-100" style={{ left: cx * CELL + CELL / 2 - 15 + off, top: cy * CELL + 6, zIndex: 10 + k }}>
+          <div key={p.id} className="pointer-events-none absolute transition-all duration-100" style={{ left: cx * CELL + CELL / 2 - 15 + off, top: cy * CELL + 6, zIndex: p.id === meId ? 30 : 10 + k }}>
+            {/* 내 말 표시 — 말 위에 통통 튀는 화살표(말과 같이 움직임) */}
+            {p.id === meId && (
+              <span className="absolute -top-[19px] left-1/2 -translate-x-1/2 animate-bounce whitespace-nowrap rounded-full bg-[#EA580C] px-1.5 text-[10px] font-black leading-[15px] text-white shadow">▼나</span>
+            )}
             <Avatar id={p.id} people={people} size={30} ring={p.id === cur.id && s.phase !== 'over'} />
           </div>
         )
@@ -289,7 +294,7 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
   return (
     <div className="flex flex-col items-center gap-3">
       {s.phase !== 'over' && <EndRule s={s} />}
-      {/* 사람들: 한 줄에 한 명, 돈 많은 순 */}
+      {/* 사람들: 한 줄에 한 명, 자산(현금 + 장소 + 투자) 많은 순 — 큰 숫자 = 자산, 작은 숫자 = 지금 현금 */}
       <div className="w-full max-w-[588px] overflow-hidden rounded-2xl border border-[#E7E5E4] bg-white">
         {[...s.players].sort((a, b) => assets(s, b.id) - assets(s, a.id)).map((p, i) => {
           const lands = Object.values(s.owners).filter(o => o.id === p.id).length
@@ -302,7 +307,15 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
               <Avatar id={p.id} people={people} size={26} ring={turnNow} />
               <span className="min-w-0 flex-1 truncate text-[14px] font-bold text-[#1C1917]">{people.nameOf(p.id)}{p.id === meId ? ' (나)' : ''}{turnNow ? ' 🎲' : ''}</span>
               {delta !== 0 && <span className={`animate-bounce text-[13px] font-black ${delta > 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>{delta > 0 ? '+' : '−'}{won(Math.abs(delta))}</span>}
-              <span className="w-[86px] text-right text-[15px] font-black text-[#16A34A]">{p.out ? '파산' : `💰${won(p.cash)}`}</span>
+              {p.out ? <span className="w-[86px] text-right text-[15px] font-black text-[#16A34A]">파산</span> : (() => {
+                const a = assetParts(s, p.id)
+                return (
+                  <span className="flex w-[86px] flex-col items-end leading-tight" title={`자산 ${won(a.total)} = 현금 ${won(a.cash)} + 장소 ${won(a.land)} + 투자 ${won(a.inv)}`}>
+                    <span className="text-[15px] font-black text-[#1C1917]">{won(a.total)}</span>
+                    <span className="text-[11px] font-bold text-[#16A34A]">💰{won(a.cash)}</span>
+                  </span>
+                )
+              })()}
               <span className="w-[44px] text-right text-[12px] font-bold text-[#78716C]">🏠{lands}</span>
               <span className="w-[54px] text-right text-[12px] font-bold text-[#78716C]">{p.laps}/{lapGoal(s)}바퀴</span>
               <span className="w-[34px] text-right text-[12px]">{p.skip ? '😴' : ''}{p.pass ? `🎫${p.pass}` : ''}</span>
@@ -401,6 +414,11 @@ function BigBtn({ color, onClick, children, big }: { color: string; onClick: () 
 }
 
 // 판 끝 조건 — 먼저 닿는 쪽에서 끝(🏁 바퀴 · 💥 파산 인원)
+// 우승자 자산 한 줄 — 현금 + 장소 + 투자
+function AssetLine({ s, id }: { s: BoardState; id: string }) {
+  const a = assetParts(s, id)
+  return <p className="text-[13px] font-bold text-[#57534E]">자산 <b className="text-[#1C1917]">{won(a.total)}</b> = 💰{won(a.cash)} + 🏠{won(a.land)} + 📈{won(a.inv)}</p>
+}
 function EndRule({ s }: { s: BoardState }) {
   const top = Math.max(0, ...s.players.filter(p => !p.out).map(p => p.laps))
   return (
@@ -409,6 +427,7 @@ function EndRule({ s }: { s: BoardState }) {
       <span className="rounded-full bg-[#F5F5F4] px-2.5 py-0.5 text-[#1C1917]">🏁 {lapGoal(s)}바퀴 먼저 <b className="text-[#EA580C]">{top}/{lapGoal(s)}</b></span>
       <span className="text-[#A8A29E]">또는</span>
       <span className="rounded-full bg-[#F5F5F4] px-2.5 py-0.5 text-[#1C1917]">💥 파산 {bustGoal(s)}명 <b className="text-[#DC2626]">{bustCount(s)}/{bustGoal(s)}</b></span>
+      <span className="w-full text-center text-[#78716C]">→ 자산(현금 + 장소 + 투자) 1등 우승</span>
     </div>
   )
 }
@@ -434,6 +453,7 @@ export function CompanyBoardSummary({ s, meId, people, onOpen }: { s: BoardState
         <>
           <p className="text-[44px] leading-none">🏆</p>
           <p className="text-[17px] font-black text-[#1C1917]">{s.winner ? people.nameOf(s.winner) : '-'} 우승!</p>
+          {s.winner && <AssetLine s={s} id={s.winner} />}
         </>
       ) : myTurn ? (
         <>
@@ -446,7 +466,7 @@ export function CompanyBoardSummary({ s, meId, people, onOpen }: { s: BoardState
           <p className="text-[16px] font-black text-[#44403C]">{people.nameOf(cur.id)} 차례</p>
         </>
       )}
-      {me && !me.out && s.phase !== 'over' && <p className="text-[14px] font-bold text-[#57534E]">내 돈 <b className="text-[#16A34A]">💰{won(me.cash)}</b> · {rank}등 · {me.laps}/{lapGoal(s)}바퀴</p>}
+      {me && !me.out && s.phase !== 'over' && <p className="text-[14px] font-bold text-[#57534E]">내 자산 <b className="text-[#1C1917]">{won(assets(s, me.id))}</b> (💰{won(me.cash)}) · {rank}등 · {me.laps}/{lapGoal(s)}바퀴</p>}
       {s.phase !== 'over' && <EndRule s={s} />}
       <button type="button" onClick={onOpen} className={`rounded-2xl px-8 py-3 text-[17px] font-black text-white shadow-md active:scale-95 ${myTurn ? 'bg-[#F97316]' : 'bg-[#44403C]'}`}>
         {s.phase === 'over' ? '결과 보기' : myTurn ? '🎲 굴리러 가기' : '판 보기'}
