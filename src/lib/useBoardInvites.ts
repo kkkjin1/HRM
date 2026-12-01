@@ -43,6 +43,11 @@ export function useBoardInvites() {
         const r = payload.new as InviteRow
         if (r?.ended_at) setInvites(prev => prev.filter(x => x.id !== r.id))
       })
+      // 방장이 판을 지우면 알림에서도 뺀다(옛 행은 id만 온다)
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'company_board_games' }, payload => {
+        const id = (payload.old as { id?: number } | undefined)?.id
+        if (id) setInvites(prev => prev.filter(x => x.id !== id))
+      })
       .subscribe()
     return () => { void sb.removeChannel(ch) }
   }, [myId])

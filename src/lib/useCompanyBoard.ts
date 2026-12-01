@@ -13,13 +13,13 @@ import { displayName } from '@/lib/members'
 import { getServerOffset } from '@/lib/serverClock'
 import { act, autoAct, badgeFrom, canAct, isStale, newBoard, type Action, type BoardState } from '@/lib/companyBoard'
 
-type Row = { id: number; state: BoardState; version: number; ended_at: string | null; local?: boolean } // local = 내가 화면에 먼저 반영한 값(저장 응답 전)
+type Row = { id: number; state: BoardState; version: number; ended_at: string | null; created_by?: string | null; local?: boolean } // local = 내가 화면에 먼저 반영한 값(저장 응답 전)
 // 서버에서 온 값이 지금 화면 값을 덮어도 되는지 — 더 옛 버전, 또는 내가 먼저 반영한 값과 같은 버전(= 반영 전 상태)이면 안 덮는다
 const keepCur = (cur: Row | undefined, r: Row) => !!cur && (cur.version > r.version || (!!cur.local && !r.local && cur.version >= r.version))
 const PALETTE = ['#3B82F6', '#EF4444', '#10B981', '#F59E0B', '#EC4899', '#14B8A6', '#F97316', '#64748B']
-export const MAX_ACTIVE_GAMES = 5
+export const MAX_ACTIVE_GAMES = 2 // 진행 중인 판은 동시에 2개까지(2026-12-01, company_board_delete_limit.sql)
 const RECENT_MS = 7 * 86400_000
-const COLS = 'id, state, version, ended_at'
+const COLS = 'id, state, version, ended_at, created_by'
 // 판 위 얼굴에 쓰는 짧은 이름(2026-12-01 사용자 지정). 이름 대신 멤버 id로 — 없으면 별명에서 자동(badgeFrom)
 const BADGE: Record<string, string> = {
   '3cbb4fe6-d831-4385-b125-8ebe624c7dd4': '특그',
@@ -82,6 +82,8 @@ export function useCompanyBoard() {
     // 채널 이름은 구독마다 새로(2026-12-01) — 같은 이름이면 supabase가 지우는 중인 예전 채널을 돌려줘서 탭을 오간 뒤 실시간이 끊겼다
     const ch = sb.channel(`company-board-${Math.random().toString(36).slice(2)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'company_board_games' }, payload => {
+        // 방장이 판을 지우면 DELETE — 옛 행은 id만 온다
+        if (payload.eventType === 'DELETE') { const id = (payload.old as { id?: number } | undefined)?.id; if (id) setRows(list => list.filter(x => x.id !== id)); return }
         const r = payload.new as Row | undefined
         if (r?.id) putRow(r)
       })
@@ -154,6 +156,16 @@ export function useCompanyBoard() {
     setPicked((data as Row).id)
   }, [me, fetchAll, putRow])
 
+  // 방장이 진행 중인 판 지우기
+  const removeGame = useCallback(async (id: number) => {
+    setBusy(true)
+    const { error: e } = await createClient().rpc('company_board_delete', { p_id: id })
+    setBusy(false)
+    if (e) { setError(e.message.includes('NOT_HOST') ? '판을 만든 사람만 지울 수 있어요' : e.message.includes('ENDED') ? '끝난 판은 지울 수 없어요' : '판을 지우지 못했어요'); return }
+    setRows(list => list.filter(x => x.id !== id))
+    setPicked(p => (p === id ? null : p))
+  }, [])
+
   // 멈춘 차례 자동 진행(1분마다, 내가 참가한 진행 중인 판)
   useEffect(() => {
     const t = setInterval(() => {
@@ -166,11 +178,11 @@ export function useCompanyBoard() {
   }, [commit, nameOf, myId])
 
   return {
-    games: mine.map(r => ({ id: r.id, state: r.state, ended: !!r.ended_at })),
+    games: mine.map(r => ({ id: r.id, state: r.state, ended: !!r.ended_at, host: r.created_by ?? null })),
     gameId: game?.id ?? null, pick: setPicked,
     state: game?.state ?? null, ended: !!game?.ended_at,
     canCreate: activeCount < MAX_ACTIVE_GAMES,
     members: members.map(m => ({ id: m.id })),
-    loaded, busy, error, meId: myId, people: { nameOf, colorOf, badgeOf }, onAct, newGame,
+    loaded, busy, error, meId: myId, people: { nameOf, colorOf, badgeOf }, onAct, newGame, removeGame, maxGames: MAX_ACTIVE_GAMES,
   }
 }

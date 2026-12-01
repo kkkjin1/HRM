@@ -11,6 +11,7 @@ export default function CompanyBoard({ focusId = null }: { focusId?: number | nu
   const g = useCompanyBoard()
   const [open, setOpen] = useState(false)
   const [picking, setPicking] = useState(false)
+  const [delAsk, setDelAsk] = useState<number | null>(null) // 지우기 한 번 더 확인할 판
   // 초대 알림의 [들어가기] — 그 판을 골라 바로 판 창을 연다(판 목록이 아직 안 왔으면 온 뒤에)
   const [focused, setFocused] = useState<number | null>(null)
   const focusReady = focusId != null && focusId !== focused && g.games.some(x => x.id === focusId)
@@ -54,9 +55,11 @@ export default function CompanyBoard({ focusId = null }: { focusId?: number | nu
           const myTurn = !x.ended && !!g.meId && canAct(x.state, g.meId)
           const viewing = x.id === g.gameId
           const turnId = current(x.state)?.id
+          const canDel = !x.ended && !!g.meId && x.host === g.meId
           return (
-            <button key={x.id} type="button" onClick={() => g.pick(x.id)}
-              className={`flex items-center gap-2 rounded-xl border-2 px-2.5 py-1.5 text-left transition-colors ${viewing ? 'border-[#1C1917]' : 'border-transparent'} ${myTurn ? 'bg-[#FFEDD5] hover:bg-[#FED7AA]' : x.ended ? 'bg-[#F5F5F4] opacity-70' : 'bg-[#FAFAF9] hover:bg-[#F5F5F4]'}`}>
+            <div key={x.id} className="flex items-center gap-1">
+            <button type="button" onClick={() => g.pick(x.id)}
+              className={`flex min-w-0 flex-1 items-center gap-2 rounded-xl border-2 px-2.5 py-1.5 text-left transition-colors ${viewing ? 'border-[#1C1917]' : 'border-transparent'} ${myTurn ? 'bg-[#FFEDD5] hover:bg-[#FED7AA]' : x.ended ? 'bg-[#F5F5F4] opacity-70' : 'bg-[#FAFAF9] hover:bg-[#F5F5F4]'}`}>
               <span className="w-[42px] shrink-0 text-[13px] font-black text-[#1C1917]">판 {g.games.length - i}</span>
               <span className="flex min-w-0 flex-1 -space-x-1.5 overflow-hidden">
                 {x.state.players.map(p => (
@@ -69,9 +72,21 @@ export default function CompanyBoard({ focusId = null }: { focusId?: number | nu
               </span>
               {viewing && <span className="shrink-0 text-[11px] font-bold text-[#1C1917]">▶ 보는 중</span>}
             </button>
+            {/* 방장만: 진행 중인 판 지우기(한 번 더 눌러 확인) */}
+            {canDel && (delAsk === x.id ? (
+              <span className="flex shrink-0 items-center gap-1">
+                <button type="button" disabled={g.busy} onClick={() => { setDelAsk(null); void g.removeGame(x.id) }} className="rounded-lg bg-[#DC2626] px-2 py-1 text-[11.5px] font-black text-white disabled:opacity-50">지우기</button>
+                <button type="button" onClick={() => setDelAsk(null)} className="rounded-lg bg-[#F5F5F4] px-2 py-1 text-[11.5px] font-bold text-[#57534E]">취소</button>
+              </span>
+            ) : (
+              <button type="button" title="이 판 지우기(만든 사람만)" onClick={() => setDelAsk(x.id)} className="shrink-0 rounded-lg px-1.5 py-1 text-[14px] text-[#A8A29E] hover:bg-[#FEE2E2] hover:text-[#DC2626]">🗑</button>
+            ))}
+            </div>
           )
         })}
-        {g.canCreate && <button type="button" onClick={() => setPicking(true)} className="self-center rounded-full border border-dashed border-[#D6D3D1] px-3 py-1 text-[12px] font-bold text-[#78716C] hover:bg-[#F5F5F4]">+ 새 판 만들기</button>}
+        {g.canCreate
+          ? <button type="button" onClick={() => setPicking(true)} className="self-center rounded-full border border-dashed border-[#D6D3D1] px-3 py-1 text-[12px] font-bold text-[#78716C] hover:bg-[#F5F5F4]">+ 새 판 만들기</button>
+          : <p className="text-center text-[11.5px] font-bold text-[#A8A29E]">진행 중인 판은 {g.maxGames}개까지 — 판이 끝나거나 방장이 🗑 지우면 새 판</p>}
       </div>
       <CompanyBoardSummary s={g.state} meId={g.meId ?? ''} people={g.people} onOpen={openBoard} />
       {g.error && <p className="text-center text-[12px] text-red-500">{g.error}</p>}
