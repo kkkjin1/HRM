@@ -99,6 +99,9 @@ export function useCompanyBoard() {
   const myId = me?.id ?? null
   const mine = useMemo(() => rows.filter(r => myId && r.state.players.some(p => p.id === myId)), [rows, myId])
   const activeCount = rows.filter(r => !r.ended_at).length
+  // 팀장은 자기가 없는 진행 중인 판도 보고 지울 수 있다
+  const isLead = me?.role === 'lead'
+  const others = useMemo(() => (isLead ? rows.filter(r => !r.ended_at && !(myId && r.state.players.some(p => p.id === myId))) : []), [rows, myId, isLead])
   // 고른 판 → 없으면 내 차례인 판 → 진행 중인 판 → 최근 끝난 판
   const game = mine.find(r => r.id === picked)
     ?? mine.find(r => !r.ended_at && myId && canAct(r.state, myId))
@@ -161,7 +164,7 @@ export function useCompanyBoard() {
     setBusy(true)
     const { error: e } = await createClient().rpc('company_board_delete', { p_id: id })
     setBusy(false)
-    if (e) { setError(e.message.includes('NOT_HOST') ? '판을 만든 사람만 지울 수 있어요' : e.message.includes('ENDED') ? '끝난 판은 지울 수 없어요' : '판을 지우지 못했어요'); return }
+    if (e) { setError(e.message.includes('NOT_HOST') ? '판을 만든 사람이나 팀장만 지울 수 있어요' : e.message.includes('ENDED') ? '끝난 판은 지울 수 없어요' : '판을 지우지 못했어요'); return }
     setRows(list => list.filter(x => x.id !== id))
     setPicked(p => (p === id ? null : p))
   }, [])
@@ -179,6 +182,7 @@ export function useCompanyBoard() {
 
   return {
     games: mine.map(r => ({ id: r.id, state: r.state, ended: !!r.ended_at, host: r.created_by ?? null })),
+    others: others.map(r => ({ id: r.id, state: r.state, host: r.created_by ?? null })), isLead,
     gameId: game?.id ?? null, pick: setPicked,
     state: game?.state ?? null, ended: !!game?.ended_at,
     canCreate: activeCount < MAX_ACTIVE_GAMES,

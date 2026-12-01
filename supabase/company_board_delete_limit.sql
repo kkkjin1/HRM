@@ -1,4 +1,4 @@
--- 2026-12-01 회사 한 바퀴: 진행 중인 판은 동시에 2개까지 + 방장(만든 사람)이 진행 중인 판을 지울 수 있다.
+-- 2026-12-01 회사 한 바퀴: 진행 중인 판은 동시에 2개까지 + 방장(만든 사람)이나 팀장(is_lead)이 진행 중인 판을 지울 수 있다.
 -- Safe to re-run.
 
 -- 새 판: 진행 중 2판까지(동시에 눌러도 넘지 않게 잠금)
@@ -25,7 +25,7 @@ BEGIN
   RETURN r;
 END $fn$;
 
--- 판 지우기: 진행 중인 판만, 방장(created_by)만. 끝난 판은 기록으로 남긴다
+-- 판 지우기: 진행 중인 판만, 방장(created_by) 또는 팀장(자기가 없는 판도). 끝난 판은 기록으로 남긴다
 CREATE OR REPLACE FUNCTION public.company_board_delete(p_id bigint)
  RETURNS void
  LANGUAGE plpgsql
@@ -40,7 +40,7 @@ BEGIN
   SELECT * INTO g FROM company_board_games WHERE id = p_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'NOT_FOUND'; END IF;
   IF g.ended_at IS NOT NULL THEN RAISE EXCEPTION 'ENDED'; END IF;
-  IF g.created_by IS DISTINCT FROM v_me THEN RAISE EXCEPTION 'NOT_HOST'; END IF;
+  IF g.created_by IS DISTINCT FROM v_me AND NOT is_lead() THEN RAISE EXCEPTION 'NOT_HOST'; END IF;
   DELETE FROM company_board_games WHERE id = p_id;
 END $fn$;
 
