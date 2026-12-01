@@ -8,8 +8,10 @@
 // - 투자(2026-11-30): 내 땅에 금액을 골라 넣으면 통행료가 투자금 × 2만큼 오른다(한 칸 투자 합계는 그 땅 값까지)
 // - 판은 멤버를 골라 여러 개 동시에(최대 5판) — 참가자만 그 판에 쓸 수 있다
 // - 출발을 지나면 월급 +200. 같은 구역 2칸을 다 가지면 통행료 2배
-// - 누군가 3바퀴를 다 돌면 그 자리에서 판 끝 → 자산(현금 + 장소 값) 1위 우승. 돈이 모자라면 파산(그 사람만 빠짐)
-// - 차례가 평일 근무시간 기준 4시간 넘게 멈추면 누구 화면에서든 자동으로 굴려 준다(사지는 않음)
+// - 판 끝(2026-12-01): ① 파산 — 4명 이상이면 2명, 3명 이하면 1명이 파산하는 순간 ② 바퀴 — 누군가 정한 바퀴(3·5·7, 판 만들 때)를 다 돈 순간
+//   → 남은 사람 중 자산(현금 + 장소 값) 1위 우승
+// - 차례가 평일 근무시간 기준 4시간 넘게 멈추면 다른 참가자 화면에서 자동으로 굴려 준다(사지 않음·출장은 안 감)
+// - fx(2026-12-01): 한 동작에서 일어난 일(주사위·걷기·카드·이동·통행료·소식)을 순서대로 남긴다 — 모든 화면이 같은 순서로 다시 보여 준다
 
 // 얼굴 글자 자동 규칙(지정이 없을 때): 이모지 빼고, 띄어쓰기가 있으면 낱말 첫 글자(특별한 그린 → 특그), 아니면 앞 두 글자
 export function badgeFrom(name: string) {
@@ -21,7 +23,8 @@ export function badgeFrom(name: string) {
 
 export const START_CASH = 1500
 export const SALARY = 200
-export const LAPS = 3
+export const LAPS = 3 // 기본 바퀴(이전 판 호환)
+export const LAP_CHOICES = [3, 5, 7]
 export const AUTO_MS = 4 * 3600_000 // 근무시간 기준
 export const MAX_LEVEL = 2
 export const LOG_MAX = 40
@@ -94,6 +97,13 @@ export type Phase = 'roll' | 'buy' | 'trip' | 'over'
 export type Pay = { from: string; to: string; amount: number; tile: number; t?: number }
 export type CardPop = { emoji: string; text: string; who: string }
 export type LogLine = { t: number; text: string; pay?: Pay; card?: CardPop } // pay = 통행료(누가 누구에게 얼마) — 화면이 크게 보여 준다
+// 연출 한 토막. move.how: walk 앞으로 한 칸씩 · back 뒤로 한 칸씩 · jump 바로
+export type Fx =
+  | { k: 'dice'; id: string; d: [number, number] }
+  | { k: 'move'; id: string; to: number; how: 'walk' | 'back' | 'jump' }
+  | { k: 'card'; id: string; emoji: string; text: string }
+  | { k: 'pay'; pay: Pay }
+  | { k: 'say'; text: string }
 export type BoardState = {
   players: BPlayer[]
   turn: number // players 인덱스
@@ -105,18 +115,31 @@ export type BoardState = {
   winner: string | null
   round: number // 지금까지 굴린 횟수(통계)
   pays?: Pay[] // 통행료 기록 전체(2026-12-01 — 누가 누구한테 걸렸는지). 이전 판은 이 칸이 없어 로그에 남은 것만 보인다
+  laps?: number // 이 판의 바퀴 수(없으면 LAPS)
+  fx?: { seq: number; by: string | null; ev: Fx[] } // 마지막 동작의 연출(seq는 동작마다 +1, by = 누른 사람·자동이면 null)
 }
+export const lapGoal = (s: BoardState) => s.laps ?? LAPS
+// 파산 몇 명이면 끝나는지 — 4명 이상 2명, 3명 이하 1명
+export const bustGoal = (s: BoardState) => (s.players.length >= 4 ? 2 : 1)
+export const bustCount = (s: BoardState) => s.players.filter(p => p.out).length
 export const PAYS_MAX = 300
 
-export function newBoard(ids: string[], now: number): BoardState {
+export function newBoard(ids: string[], now: number, laps = LAPS): BoardState {
   return {
+    laps: LAP_CHOICES.includes(laps) ? laps : LAPS, fx: { seq: 0, by: null, ev: [] },
     players: ids.map(id => ({ id, pos: 0, cash: START_CASH, laps: 0, skip: 0, out: false, pass: 0 })),
     turn: 0, owners: {}, phase: 'roll', dice: null, turnSince: now, log: [{ t: now, text: '🎲 새 판 시작! 출근 칸에서 출발' }], winner: null, round: 0, pays: [],
   }
 }
 
 const clone = (s: BoardState): BoardState => JSON.parse(JSON.stringify(s))
-const say = (s: BoardState, now: number, text: string, pay?: Pay, card?: CardPop) => { s.log = [...s.log, { t: now, text, ...(pay ? { pay } : {}), ...(card ? { card } : {}) }].slice(-LOG_MAX) }
+const fx = (s: BoardState, e: Fx) => { if (s.fx) s.fx.ev.push(e) }
+const say = (s: BoardState, now: number, text: string, pay?: Pay, card?: CardPop) => {
+  s.log = [...s.log, { t: now, text, ...(pay ? { pay } : {}), ...(card ? { card } : {}) }].slice(-LOG_MAX)
+  if (pay) fx(s, { k: 'pay', pay })
+  else if (card) fx(s, { k: 'card', id: card.who, emoji: card.emoji, text: card.text })
+  else if (!text.startsWith('🎲 ')) fx(s, { k: 'say', text })
+}
 export const current = (s: BoardState) => s.players[s.turn]
 export const monopoly = (s: BoardState, group: number, id: string) =>
   TILES.every((t, i) => t.group !== group || s.owners[i]?.id === id)
@@ -149,17 +172,19 @@ export const CARDS: Card[] = [
 // 앞으로 n칸(출근을 지나면 월급·바퀴 +1) 후 도착 칸 효과
 function moveSteps(s: BoardState, p: BPlayer, n: number, now: number, name: (id: string) => string) {
   const to = (p.pos + n) % N_TILES
+  fx(s, { k: 'move', id: p.id, to, how: 'walk' })
   if (p.pos + n >= N_TILES) {
     p.laps += 1
     p.cash += SALARY
-    say(s, now, `🏁 ${name(p.id)} 한 바퀴! 월급 +${SALARY} (${p.laps}/${LAPS}바퀴)`)
+    say(s, now, `🏁 ${name(p.id)} 한 바퀴! 월급 +${SALARY} (${p.laps}/${lapGoal(s)}바퀴)`)
   }
   p.pos = to
-  if (p.laps >= LAPS) { finish(s, now, name); return }
+  if (p.laps >= lapGoal(s)) { finish(s, now, name, `🏁 ${name(p.id)} ${lapGoal(s)}바퀴 완주`); return }
   land(s, p, now, name)
 }
 // 그 칸으로 바로(뒤로 가기·야근 보내기 — 월급 없음)
 function moveTo(s: BoardState, p: BPlayer, to: number, now: number, name: (id: string) => string, effect = true) {
+  fx(s, { k: 'move', id: p.id, to, how: (p.pos - to + N_TILES) % N_TILES <= 3 ? 'back' : 'jump' })
   p.pos = to
   if (to === NIGHT) { p.skip = 1; say(s, now, `🌙 ${name(p.id)} 야근 — 다음 차례 한 번 쉼`); return }
   if (effect) land(s, p, now, name)
@@ -212,15 +237,15 @@ function settle(s: BoardState, p: BPlayer, now: number, name: (id: string) => st
   p.out = true
   for (const [k, o] of Object.entries(s.owners)) if (o.id === p.id) delete s.owners[Number(k)]
   say(s, now, `💥 ${name(p.id)} 파산… 장소가 모두 빈 칸이 됐어요`)
-  if (s.players.filter(x => !x.out).length <= 1) finish(s, now, name)
+  if (bustCount(s) >= bustGoal(s) || s.players.filter(x => !x.out).length <= 1) finish(s, now, name, `💥 파산 ${bustCount(s)}명`)
 }
-function finish(s: BoardState, now: number, name: (id: string) => string) {
+function finish(s: BoardState, now: number, name: (id: string) => string, why = '') {
   if (s.phase === 'over') return
   s.phase = 'over'
   const alive = s.players.filter(x => !x.out)
   const best = [...alive].sort((a, b) => assets(s, b.id) - assets(s, a.id))[0]
   s.winner = best?.id ?? null
-  say(s, now, `🏆 판 끝! 우승 ${best ? name(best.id) : '-'} (자산 ${best ? assets(s, best.id).toLocaleString('ko-KR') : 0})`)
+  say(s, now, `🏆 판 끝!${why ? ` (${why})` : ''} 우승 ${best ? name(best.id) : '-'} (자산 ${best ? assets(s, best.id).toLocaleString('ko-KR') : 0})`)
 }
 function nextTurn(s: BoardState, now: number, name: (id: string) => string) {
   if (s.phase === 'over') return
@@ -242,9 +267,12 @@ export function canAct(s: BoardState, id: string) { return s.phase !== 'over' &&
 export function act(prev: BoardState, id: string, a: Action, now: number, name: (id: string) => string = x => x): BoardState {
   if (!canAct(prev, id)) return prev
   const s = clone(prev)
+  s.fx = { seq: (prev.fx?.seq ?? 0) + 1, by: id, ev: [] }
+  s.turnSince = now // 누른 사람이 있다 = 자리에 있다 → 살지 고르는 동안 자동 진행 시계를 다시 잰다
   const p = current(s)
   if (a.kind === 'roll' && s.phase === 'roll') {
     s.dice = [a.d1, a.d2]
+    fx(s, { k: 'dice', id: p.id, d: [a.d1, a.d2] })
     s.round += 1
     say(s, now, `🎲 ${name(p.id)} ${a.d1}+${a.d2} = ${a.d1 + a.d2}`)
     moveSteps(s, p, a.d1 + a.d2, now, name)
@@ -306,16 +334,18 @@ export function workMsBetween(a: number, b: number) {
   return ms
 }
 export const isStale = (s: BoardState, now: number) => s.phase !== 'over' && workMsBetween(s.turnSince, now) >= AUTO_MS
-// 멈춘 사람 대신: 굴릴 차례면 굴리고, 살지 고르는 중이면 넘기고, 출장이면 출근 칸 직전(23)으로
+// 멈춘 사람 대신: 굴릴 차례면 굴리고, 살지 고르는 중·출장이면 그냥 넘긴다
 export function autoAct(prev: BoardState, now: number, rnd: () => number, name: (id: string) => string = x => x): BoardState {
   if (!isStale(prev, now)) return prev
   const p = current(prev)
+  const ev: Fx[] = [{ k: 'say', text: `⏰ ${name(p.id)} 차례가 4시간 넘게 멈춰서 자동으로 진행` }]
   let s = prev
-  if (s.phase === 'roll') s = act(s, p.id, { kind: 'roll', d1: 1 + Math.floor(rnd() * 6), d2: 1 + Math.floor(rnd() * 6) }, now, name)
-  if (s.phase === 'buy' && current(s).id === p.id) s = act(s, p.id, { kind: 'pass' }, now, name)
-  if (s.phase === 'trip' && current(s).id === p.id) s = act(s, p.id, { kind: 'trip', to: 0 }, now, name)
+  const step = (a: Action) => { const n = act(s, p.id, a, now, name); if (n !== s) { ev.push(...(n.fx?.ev ?? [])); s = n } }
+  if (s.phase === 'roll') step({ kind: 'roll', d1: 1 + Math.floor(rnd() * 6), d2: 1 + Math.floor(rnd() * 6) })
+  if ((s.phase === 'buy' || s.phase === 'trip') && current(s).id === p.id) step({ kind: 'pass' })
   if (s === prev) return prev
   const c = clone(s)
-  say(c, now, `⏰ ${name(p.id)} 차례가 4시간 넘게 멈춰서 자동으로 진행했어요`)
+  c.fx = { seq: (prev.fx?.seq ?? 0) + 1, by: null, ev } // 한 번의 연출로(누른 사람 없음)
+  c.log = [...c.log, { t: now, text: `⏰ ${name(p.id)} 차례가 4시간 넘게 멈춰서 자동으로 진행했어요` }].slice(-LOG_MAX)
   return c
 }

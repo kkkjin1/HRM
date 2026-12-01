@@ -3,7 +3,7 @@
 // 🎲 회사 한 바퀴 — 저장·실시간 연결. 판 = company_board_games 한 행, 쓰기는 DB 함수로만(add_company_board.sql · _v2.sql).
 // 2026-11-30 v2: 멤버를 골라 판을 여러 개 동시에(최대 5판). 화면엔 내가 참가한 판만 — 진행 중 + 최근 7일 안에 끝난 판.
 // 행동: 엔진(act)으로 새 상태 계산 → 화면 먼저 반영 → company_board_commit(version). CONFLICT면 최신을 다시 받아 같은 행동을 한 번 더 시도.
-// 차례가 근무시간 4시간 넘게 멈추면, 그 판 참가자 누구 화면이든 autoAct로 대신 진행(1분마다 확인).
+// 차례가 근무시간 4시간 넘게 멈추면, 그 판의 다른 참가자 화면이 autoAct로 대신 진행(1분마다 확인). 내 차례는 내 화면이 대신 굴리지 않는다.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
@@ -120,13 +120,13 @@ export function useCompanyBoard() {
   }, [me, game, commit, nameOf])
 
   // 고른 멤버로 새 판(나는 꼭 포함)
-  const newGame = useCallback(async (ids: string[]) => {
+  const newGame = useCallback(async (ids: string[], laps: number) => {
     if (!me) return
     const set = [...new Set([me.id, ...ids])]
     if (set.length < 2) { setError('2명 이상이어야 시작할 수 있어요'); return }
     const order = [...set].sort(() => Math.random() - 0.5)
     setBusy(true)
-    const { data, error: e } = await createClient().rpc('company_board_new', { p_state: newBoard(order, now()) })
+    const { data, error: e } = await createClient().rpc('company_board_new', { p_state: newBoard(order, now(), laps) })
     setBusy(false)
     if (e) { setError(e.message.includes('TOO_MANY') ? `판은 동시에 ${MAX_ACTIVE_GAMES}개까지예요` : '새 판을 만들지 못했어요'); await fetchAll(); return }
     putRow(data as Row)
@@ -137,7 +137,7 @@ export function useCompanyBoard() {
   useEffect(() => {
     const t = setInterval(() => {
       for (const r of rowsRef.current) {
-        if (r.ended_at || !myId || !r.state.players.some(p => p.id === myId) || !isStale(r.state, now())) continue
+        if (r.ended_at || !myId || !r.state.players.some(p => p.id === myId) || canAct(r.state, myId) || !isStale(r.state, now())) continue
         void commit(r.id, s => autoAct(s, now(), Math.random, nameOf))
       }
     }, 60_000)

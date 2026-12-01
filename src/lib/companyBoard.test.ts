@@ -161,3 +161,65 @@ describe('회사 한 바퀴 · 얼굴 글자', () => {
     expect(badgeFrom('😾')).toBe('?')
   })
 })
+
+describe('회사 한 바퀴 · 판 끝 조건·연출(2026-12-01)', () => {
+  it('바퀴 수는 판마다 — 5바퀴 판은 3바퀴에 안 끝난다', () => {
+    let s = newBoard(['a'], T0, 5)
+    for (let i = 0; i < 3; i++) s = roll(s, 0)
+    expect(s.phase).not.toBe('over')
+    s = roll(s, 0); s = roll(s, 0)
+    expect(s.phase).toBe('over')
+    expect(s.log.at(-1)!.text).toContain('5바퀴 완주')
+    expect(newBoard(['a'], T0, 4).laps).toBe(LAPS) // 정해진 값만
+  })
+  it('4명 이상은 파산 2명에서 끝, 3명 이하는 1명에서 끝', () => {
+    const mk = (n: number) => {
+      const pl = ['a', 'b', 'c', 'd', 'e'].slice(0, n)
+      const s = newBoard(pl, T0)
+      s.owners[23] = { id: pl[n - 1], lv: 2 }; s.owners[22] = { id: pl[n - 1], lv: 2 } // 마지막 사람 땅(독점)
+      return s
+    }
+    // 3명: a 파산 → 바로 끝
+    let s = mk(3); s.players[0].cash = 10; s = roll(s, 23)
+    expect(s.phase).toBe('over')
+    // 4명: a 파산 → 계속, b 파산 → 끝
+    s = mk(4); s.players[0].cash = 10; s.players[1].cash = 10
+    s = roll(s, 23)
+    expect(s.players[0].out).toBe(true); expect(s.phase).not.toBe('over')
+    s = roll(s, 23)
+    expect(s.players[1].out).toBe(true); expect(s.phase).toBe('over')
+    expect(s.log.at(-1)!.text).toContain('파산 2명')
+  })
+  it('연출: 카드로 출근 칸 가면 주사위 → 카드 칸까지 걷기 → 카드 → 출근까지 걷기 순서', () => {
+    // 카드 칸(15)에 서서 "조기 출근"이 나오는 round를 찾는다
+    for (let r = 0; r < 500; r++) {
+      let s = newBoard(['a', 'b'], T0)
+      s.players[0].pos = 9; s.round = r
+      s = act(s, 'a', { kind: 'roll', d1: 3, d2: 3 }, T0)
+      if (!s.log.some(l => l.card?.text.includes('조기 출근'))) continue
+      const ks = s.fx!.ev.map(e => e.k === 'move' ? `move:${e.to}:${e.how}` : e.k)
+      expect(ks.slice(0, 4)).toEqual(['dice', 'move:15:walk', 'card', 'move:0:walk'])
+      expect(s.fx!.by).toBe('a')
+      return
+    }
+    throw new Error('조기 출근 카드를 못 찾음')
+  })
+  it('굴린 뒤 살지 고르는 동안엔 자동 진행 시계가 다시 시작된다', () => {
+    let s = newBoard(['a', 'b'], T0)
+    const t1 = T0 + 3.5 * 3600_000
+    s = act(s, 'a', { kind: 'roll', d1: 1, d2: 1 }, t1) // 탕비실 → 살지 고르기
+    expect(s.phase).toBe('buy')
+    expect(isStale(s, t1 + 60_000)).toBe(false)
+  })
+  it('자동 진행: 출장이면 출근 칸으로 보내지 않고 넘김, 연출은 한 번에', () => {
+    let s = newBoard(['a', 'b'], T0)
+    s.players[0].pos = 12
+    s = act(s, 'a', { kind: 'roll', d1: 3, d2: 3 }, T0) // 출장
+    expect(s.phase).toBe('trip')
+    s = autoAct(s, T0 + 5 * 3600_000, () => 0.5)
+    expect(s.players[0].pos).toBe(TRIP)
+    expect(current(s).id).toBe('b')
+    expect(s.fx!.by).toBeNull()
+    expect(s.fx!.ev[0]).toMatchObject({ k: 'say' })
+  })
+})

@@ -5,7 +5,7 @@
 import { useState } from 'react'
 import CompanyBoardView, { CompanyBoardModal, CompanyBoardSummary, type BoardPeople } from '@/components/CompanyBoardView'
 import { useCompanyBoard } from '@/lib/useCompanyBoard'
-import { canAct } from '@/lib/companyBoard'
+import { LAP_CHOICES, LAPS, canAct } from '@/lib/companyBoard'
 
 export default function CompanyBoard() {
   const g = useCompanyBoard()
@@ -18,7 +18,7 @@ export default function CompanyBoard() {
 
   const picker = picking && g.meId && (
     <MemberPicker meId={g.meId} ids={g.members.map(m => m.id)} people={g.people} busy={g.busy}
-      onCancel={() => setPicking(false)} onStart={ids => { void g.newGame(ids).then(() => setPicking(false)) }} />
+      onCancel={() => setPicking(false)} onStart={(ids, laps) => { void g.newGame(ids, laps).then(() => setPicking(false)) }} />
   )
 
   if (!g.state || picking) {
@@ -71,8 +71,9 @@ export default function CompanyBoard() {
 }
 
 // 같이 할 멤버 고르기 — 얼굴을 눌러 켜고 끄기(나는 늘 포함)
-function MemberPicker({ meId, ids, people, busy, onCancel, onStart }: { meId: string; ids: string[]; people: BoardPeople; busy: boolean; onCancel: () => void; onStart: (ids: string[]) => void }) {
+function MemberPicker({ meId, ids, people, busy, onCancel, onStart }: { meId: string; ids: string[]; people: BoardPeople; busy: boolean; onCancel: () => void; onStart: (ids: string[], laps: number) => void }) {
   const [sel, setSel] = useState<Set<string>>(() => new Set(ids))
+  const [laps, setLaps] = useState(LAPS)
   const toggle = (id: string) => setSel(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const chosen = [meId, ...ids.filter(id => id !== meId && sel.has(id))]
   return (
@@ -90,8 +91,16 @@ function MemberPicker({ meId, ids, people, busy, onCancel, onStart }: { meId: st
           )
         })}
       </div>
+      {/* 판 끝: 정한 바퀴를 먼저 돌거나, 파산 인원(4명 이상 2명 · 3명 이하 1명) */}
+      <div className="flex items-center gap-1.5">
+        {LAP_CHOICES.map(n => (
+          <button key={n} type="button" onClick={() => setLaps(n)}
+            className={`rounded-full px-3 py-1 text-[13px] font-black ${laps === n ? 'bg-[#1C1917] text-white' : 'bg-[#F5F5F4] text-[#57534E]'}`}>🏁 {n}바퀴</button>
+        ))}
+      </div>
+      <p className="text-[12.5px] font-bold text-[#78716C]">{laps}바퀴 먼저 돌거나 · 💥 파산 {chosen.length >= 4 ? 2 : 1}명이면 끝</p>
       <div className="flex gap-2">
-        <button type="button" disabled={busy || chosen.length < 2} onClick={() => onStart(chosen)} className="rounded-2xl bg-[#F97316] px-6 py-2.5 text-[15px] font-black text-white shadow-md active:scale-95 disabled:opacity-40">🎲 {chosen.length}명으로 시작</button>
+        <button type="button" disabled={busy || chosen.length < 2} onClick={() => onStart(chosen, laps)} className="rounded-2xl bg-[#F97316] px-6 py-2.5 text-[15px] font-black text-white shadow-md active:scale-95 disabled:opacity-40">🎲 {chosen.length}명으로 시작</button>
         <button type="button" onClick={onCancel} className="rounded-2xl bg-[#F5F5F4] px-4 py-2.5 text-[14px] font-bold text-[#57534E]">취소</button>
       </div>
     </div>

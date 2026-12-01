@@ -7,7 +7,7 @@
 // 규칙·상태는 lib/companyBoard.ts.
 
 import { useEffect, useRef, useState } from 'react'
-import { INVEST_STEPS, LAPS, MAX_LEVEL, N_TILES, TILES, TRIP, assets, canAct, current, feeAt, investRoom, lastPay, monopoly, payHistory, tierOf, tollOf, tollStats, GROUP_COLORS, type Action, type BoardState, type LogLine } from '@/lib/companyBoard'
+import { INVEST_STEPS, MAX_LEVEL, N_TILES, TILES, TRIP, assets, bustCount, bustGoal, canAct, current, feeAt, investRoom, lapGoal, lastPay, monopoly, payHistory, tierOf, tollOf, tollStats, GROUP_COLORS, type Action, type BoardState, type Fx, type LogLine, type Pay } from '@/lib/companyBoard'
 
 export type BoardPeople = { nameOf: (id: string) => string; colorOf: (id: string) => string; badgeOf: (id: string) => string }
 
@@ -33,84 +33,75 @@ const TIER = [
   { bg: '#FECACA', ink: '#B91C1C', label: '😱 위험' },
 ]
 
-// 말이 한 칸씩 걸어가게 — 화면에 보이는 위치를 실제 위치까지 한 칸씩 따라가게 한다
-function useWalkingPositions(s: BoardState) {
-  const [shown, setShown] = useState<Record<string, number>>(() => Object.fromEntries(s.players.map(p => [p.id, p.pos])))
-  const target = useRef(s)
-  useEffect(() => { target.current = s }, [s])
-  useEffect(() => {
-    const t = setInterval(() => {
-      setShown(prev => {
-        let changed = false
-        const next = { ...prev }
-        for (const p of target.current.players) {
-          const cur = prev[p.id] ?? p.pos
-          if (cur === p.pos) continue
-          const ahead = (p.pos - cur + N_TILES) % N_TILES
-          // 앞으로 12칸 안이면 한 칸씩, 아니면(뒤로 가기·순간이동) 바로
-          next[p.id] = ahead > 0 && ahead <= 12 ? (cur + 1) % N_TILES : p.pos
-          changed = true
+// 연출 재생(2026-12-01) — 동작마다 엔진이 남긴 fx(주사위 → 걷기 → 카드 → 카드대로 이동 → 통행료·소식)를
+// 모든 화면이 같은 순서로 보여 준다. 실시간으로 여러 동작이 몰려오면 차례로 이어서. 처음 열 땐 다시 보여 주지 않는다.
+type Show = { dice?: [number, number]; card?: { id: string; emoji: string; text: string }; pay?: Pay; say?: string }
+const posOf = (st: BoardState) => Object.fromEntries(st.players.map(p => [p.id, p.pos])) as Record<string, number>
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+function useFxPlayer(s: BoardState) {
+  const [shown, setShown] = useState<Record<string, number>>(() => posOf(s))
+  const [show, setShow] = useState<Show>({})
+  const [playing, setPlaying] = useState(false)
+  const latest = useRef(s)
+  const seen = useRef(s.fx?.seq ?? 0)
+  const queue = useRef<Fx[][]>([])
+  const running = useRef(false)
+  const shownRef = useRef(shown)
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+
+  const setPos = (id: string, to: number) => { shownRef.current = { ...shownRef.current, [id]: to }; setShown(shownRef.current) }
+  const run = async () => {
+    running.current = true
+    setPlaying(true)
+    while (queue.current.length) {
+      for (const e of queue.current.shift()!) {
+        if (!alive.current) return
+        if (e.k === 'dice') { setShow({ dice: e.d }); await wait(800) }
+        else if (e.k === 'move') {
+          setShow({})
+          if (e.how === 'jump') { setPos(e.id, e.to); await wait(450) }
+          else {
+            let cur = shownRef.current[e.id] ?? e.to
+            for (let n = 0; cur !== e.to && n < N_TILES; n++) {
+              cur = (cur + (e.how === 'back' ? N_TILES - 1 : 1)) % N_TILES
+              setPos(e.id, cur)
+              await wait(e.how === 'back' ? 230 : 150)
+            }
+            await wait(300)
+          }
         }
-        return changed ? next : prev
-      })
-    }, 140)
-    return () => clearInterval(t)
-  }, [])
-  return shown
-}
+        else if (e.k === 'card') { setShow({ card: e }); await wait(2600) }
+        else if (e.k === 'pay') { setShow({ pay: e.pay }); await wait(2600) }
+        else { setShow({ say: e.text }); await wait(1700) }
+      }
+    }
+    if (!alive.current) return
+    setShow({})
+    shownRef.current = posOf(latest.current) // 끝나면 실제 자리로 맞춘다
+    setShown(shownRef.current)
+    running.current = false
+    setPlaying(false)
+  }
 
-// 방금 일어난 일(로그 마지막 줄)을 큰 그림+한 줄로 잠깐
-function useNewsPop(s: BoardState) {
-  const [pop, setPop] = useState<string | null>(null)
-  const seen = useRef(s.log.length ? s.log[s.log.length - 1].t + s.log[s.log.length - 1].text : '')
   useEffect(() => {
-    const last = s.log[s.log.length - 1]
-    if (!last) return
-    const key = last.t + last.text
-    if (key === seen.current) return
-    seen.current = key
-    if (last.text.startsWith('🎲 ') || last.pay || last.card) return // 주사위 숫자는 주사위로 보여 준다
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 새 소식 연출 시작
-    setPop(last.text)
-    const t = setTimeout(() => setPop(null), 2600)
-    return () => clearTimeout(t)
-  }, [s.log])
-  return pop
-}
-
-// 깜짝 카드를 뽑으면 3.5초 동안 카드를 크게
-function useCardPop(s: BoardState) {
-  const last = s.log[s.log.length - 1]
-  const card = last?.card ? last : null
-  const [pop, setPop] = useState<LogLine | null>(null)
-  const seen = useRef(card ? card.t + card.text : '')
-  useEffect(() => {
-    if (!card) return
-    const key = card.t + card.text
-    if (key === seen.current) return
-    seen.current = key
-    setPop(card)
-    const t = setTimeout(() => setPop(null), 3500)
-    return () => clearTimeout(t)
-  }, [card])
-  return pop
-}
-
-// 새 통행료가 생기면 4초 동안 크게(누가 → 누구에게 얼마)
-function usePayPop(s: BoardState) {
-  const last = lastPay(s)
-  const [pop, setPop] = useState<LogLine | null>(null)
-  const seen = useRef(last ? last.t + last.text : '')
-  useEffect(() => {
-    if (!last) return
-    const key = last.t + last.text
-    if (key === seen.current) return
-    seen.current = key
-    setPop(last)
-    const t = setTimeout(() => setPop(null), 4000)
-    return () => clearTimeout(t)
-  }, [last])
-  return pop
+    latest.current = s
+    const seq = s.fx?.seq ?? 0
+    if (seq > seen.current && s.fx) {
+      seen.current = seq
+      queue.current.push(s.fx.ev)
+      if (!running.current) void run()
+      return
+    }
+    seen.current = Math.max(seen.current, seq)
+    // 새 연출이 없는데 자리가 다르면(연출 없는 이전 판·충돌 뒤 다시 받음) 바로 맞춘다
+    if (!running.current && s.players.some(p => shownRef.current[p.id] !== p.pos)) {
+      shownRef.current = posOf(s)
+      setShown(shownRef.current)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run은 ref만 쓴다
+  }, [s])
+  return { shown, show, playing }
 }
 
 export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, busy }: {
@@ -121,15 +112,11 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
   onNewGame?: () => void
   busy?: boolean
 }) {
-  const shown = useWalkingPositions(s)
-  const pop = useNewsPop(s)
-  const payPop = usePayPop(s)
-  const cardPop = useCardPop(s)
+  const { shown, show, playing } = useFxPlayer(s)
   const recent = lastPay(s)
   const myTurn = canAct(s, meId) && !busy
   const cur = current(s)
   const me = s.players.find(p => p.id === meId)
-  const walking = s.players.some(p => (shown[p.id] ?? p.pos) !== p.pos)
   // 굴릴 때 주사위 흔들기
   const [rolling, setRolling] = useState(false)
   const roll = () => {
@@ -166,8 +153,8 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
         {onNewGame && <BigBtn color="#1C1917" onClick={onNewGame}>새 판 하기</BigBtn>}
       </div>
     )
-  } else if (rolling || walking) {
-    const f = rolling ? rollFace : s.dice ?? [1, 1]
+  } else if (rolling || playing) {
+    const f = rolling ? rollFace : show.dice ?? s.dice ?? [1, 1]
     center = <p className={`text-[84px] leading-none ${rolling ? 'animate-bounce' : ''}`}>{DIE[f[0]]}{DIE[f[1]]}</p>
   } else if (myTurn && s.phase === 'roll') {
     center = (
@@ -243,7 +230,7 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
         const [cx, cy] = cellOf(i)
         const o = s.owners[i]
         const corner = i % 6 === 0
-        const pickable = myTurn && s.phase === 'trip' && i !== TRIP && !walking
+        const pickable = myTurn && s.phase === 'trip' && i !== TRIP && !playing
         const ownerColor = o ? people.colorOf(o.id) : null
         const fee = t.price && o ? feeAt(s, i) : null
         const tier = t.price ? TIER[tierOf(t.price, fee ?? 0)] : null
@@ -276,23 +263,23 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
       {/* 가운데 */}
       <div className="absolute flex items-center justify-center rounded-2xl bg-white" style={{ left: CELL, top: CELL, width: CELL * 5, height: CELL * 5 }}>
         {center}
-        {cardPop?.card && !payPop && (
+        {show.card && (
           <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl bg-white">
             <div className="flex w-[220px] flex-col items-center gap-2 rounded-2xl border-4 border-[#38BDF8] bg-[#F0F9FF] px-4 py-5 shadow-lg">
-              <p className="text-[13px] font-black text-[#0369A1]">🎁 {people.nameOf(cardPop.card.who)}의 깜짝 카드</p>
-              <p className="text-[52px] leading-none">{cardPop.card.emoji}</p>
-              <p className="text-center text-[17px] font-black text-[#1C1917]">{cardPop.card.text}</p>
+              <p className="text-[13px] font-black text-[#0369A1]">🎁 {people.nameOf(show.card.id)}의 깜짝 카드</p>
+              <p className="text-[52px] leading-none">{show.card.emoji}</p>
+              <p className="text-center text-[17px] font-black text-[#1C1917]">{show.card.text}</p>
             </div>
           </div>
         )}
-        {payPop?.pay && (
+        {show.pay && (
           <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl bg-white">
-            <PayCard line={payPop} people={people} big />
+            <PayCard line={{ t: 0, text: '', pay: show.pay }} people={people} big />
           </div>
         )}
-        {pop && (
+        {show.say && (
           <div className="pointer-events-none absolute inset-x-6 bottom-5 flex items-center justify-center">
-            <p className="rounded-2xl bg-[#1C1917] px-4 py-2.5 text-center text-[16px] font-bold text-white shadow-xl">{pop}</p>
+            <p className="rounded-2xl bg-[#1C1917] px-4 py-2.5 text-center text-[16px] font-bold text-white shadow-xl">{show.say}</p>
           </div>
         )}
       </div>
@@ -301,12 +288,13 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
 
   return (
     <div className="flex flex-col items-center gap-3">
+      {s.phase !== 'over' && <EndRule s={s} />}
       {/* 사람들: 한 줄에 한 명, 돈 많은 순 */}
       <div className="w-full max-w-[588px] overflow-hidden rounded-2xl border border-[#E7E5E4] bg-white">
         {[...s.players].sort((a, b) => assets(s, b.id) - assets(s, a.id)).map((p, i) => {
           const lands = Object.values(s.owners).filter(o => o.id === p.id).length
           const turnNow = p.id === cur.id && s.phase !== 'over'
-          const delta = payPop?.pay ? (payPop.pay.from === p.id ? -payPop.pay.amount : payPop.pay.to === p.id ? payPop.pay.amount : 0) : 0
+          const delta = show.pay ? (show.pay.from === p.id ? -show.pay.amount : show.pay.to === p.id ? show.pay.amount : 0) : 0
           return (
             <div key={p.id} className={`flex items-center gap-2 border-b border-[#F5F5F4] px-3 py-1.5 last:border-b-0 ${p.out ? 'opacity-35' : ''}`}
               style={{ background: turnNow ? '#FFEDD5' : p.id === meId ? '#FFFBF5' : undefined }}>
@@ -316,7 +304,7 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
               {delta !== 0 && <span className={`animate-bounce text-[13px] font-black ${delta > 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>{delta > 0 ? '+' : '−'}{won(Math.abs(delta))}</span>}
               <span className="w-[86px] text-right text-[15px] font-black text-[#16A34A]">{p.out ? '파산' : `💰${won(p.cash)}`}</span>
               <span className="w-[44px] text-right text-[12px] font-bold text-[#78716C]">🏠{lands}</span>
-              <span className="w-[54px] text-right text-[12px] font-bold text-[#78716C]">{p.laps}/{LAPS}바퀴</span>
+              <span className="w-[54px] text-right text-[12px] font-bold text-[#78716C]">{p.laps}/{lapGoal(s)}바퀴</span>
               <span className="w-[34px] text-right text-[12px]">{p.skip ? '😴' : ''}{p.pass ? `🎫${p.pass}` : ''}</span>
             </div>
           )
@@ -412,6 +400,19 @@ function BigBtn({ color, onClick, children, big }: { color: string; onClick: () 
   )
 }
 
+// 판 끝 조건 — 먼저 닿는 쪽에서 끝(🏁 바퀴 · 💥 파산 인원)
+function EndRule({ s }: { s: BoardState }) {
+  const top = Math.max(0, ...s.players.filter(p => !p.out).map(p => p.laps))
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-1.5 text-[12.5px] font-bold">
+      <span className="text-[#78716C]">판 끝</span>
+      <span className="rounded-full bg-[#F5F5F4] px-2.5 py-0.5 text-[#1C1917]">🏁 {lapGoal(s)}바퀴 먼저 <b className="text-[#EA580C]">{top}/{lapGoal(s)}</b></span>
+      <span className="text-[#A8A29E]">또는</span>
+      <span className="rounded-full bg-[#F5F5F4] px-2.5 py-0.5 text-[#1C1917]">💥 파산 {bustGoal(s)}명 <b className="text-[#DC2626]">{bustCount(s)}/{bustGoal(s)}</b></span>
+    </div>
+  )
+}
+
 function Avatar({ id, people, size, ring }: { id: string; people: BoardPeople; size: number; ring?: boolean }) {
   return (
     <span className="flex items-center justify-center rounded-full border-2 border-white font-black text-white shadow"
@@ -445,7 +446,8 @@ export function CompanyBoardSummary({ s, meId, people, onOpen }: { s: BoardState
           <p className="text-[16px] font-black text-[#44403C]">{people.nameOf(cur.id)} 차례</p>
         </>
       )}
-      {me && !me.out && s.phase !== 'over' && <p className="text-[14px] font-bold text-[#57534E]">내 돈 <b className="text-[#16A34A]">💰{won(me.cash)}</b> · {rank}등 · {me.laps}/{LAPS}바퀴</p>}
+      {me && !me.out && s.phase !== 'over' && <p className="text-[14px] font-bold text-[#57534E]">내 돈 <b className="text-[#16A34A]">💰{won(me.cash)}</b> · {rank}등 · {me.laps}/{lapGoal(s)}바퀴</p>}
+      {s.phase !== 'over' && <EndRule s={s} />}
       <button type="button" onClick={onOpen} className={`rounded-2xl px-8 py-3 text-[17px] font-black text-white shadow-md active:scale-95 ${myTurn ? 'bg-[#F97316]' : 'bg-[#44403C]'}`}>
         {s.phase === 'over' ? '결과 보기' : myTurn ? '🎲 굴리러 가기' : '판 보기'}
       </button>
