@@ -90,7 +90,7 @@ export default function DailyShot() {
     void load()
     const supabase = createClient()
     let timer: ReturnType<typeof setTimeout> | null = null
-    const ch = supabase.channel('daily-shot')
+    const ch = supabase.channel(`daily-shot-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
       .on('postgres_changes', { event: '*', schema: 'public', table: 'daily_shots' }, () => { if (timer) clearTimeout(timer); timer = setTimeout(() => { void load() }, 300) })
       .subscribe()
     return () => { if (timer) clearTimeout(timer); void supabase.removeChannel(ch) }

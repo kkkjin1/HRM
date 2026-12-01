@@ -60,7 +60,7 @@ export default function LunchLadder({ title }: { title?: React.ReactNode } = {})
     })()
 
     const channel = supabase
-      .channel('lunch-ladder')
+      .channel(`lunch-ladder-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
       .on('postgres_changes', { event: '*', schema: 'public', table: 'day_state' }, payload => {
         const row = payload.new as Record<string, unknown> | undefined
         if (!row || row.date !== todayRef.current) return

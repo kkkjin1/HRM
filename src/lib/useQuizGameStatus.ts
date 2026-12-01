@@ -44,7 +44,7 @@ function startShared() {
     if (active) emit(data as QuizGameStatus | null)
   })()
   const channel = supabase
-    .channel('quiz-game-status-shared')
+    .channel(`quiz-game-status-shared-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'quiz_game', filter: 'id=eq.main' }, payload => {
       if (active) emit(payload.new as QuizGameStatus)
     })

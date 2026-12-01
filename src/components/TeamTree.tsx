@@ -147,7 +147,7 @@ export default function TeamTree() {
     })()
 
     const channel = supabase
-      .channel('fun-team-tree')
+      .channel(`fun-team-tree-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'team_tree_waterings' }, payload => {
         const row = payload.new as { tree_id: string; member_id: string; watered_date: string }
         if (row.tree_id !== treeIdRef.current) return

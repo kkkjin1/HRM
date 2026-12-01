@@ -1005,7 +1005,7 @@ export default function TeamLogPage() {
     const meetingIdOf = (p: { new: Record<string, unknown>; old: Record<string, unknown> }) =>
       ((p.new?.meeting_id ?? p.old?.meeting_id) as string | undefined) || undefined
     const channel = supabase
-      .channel('meeting-cache-invalidate')
+      .channel(`meeting-cache-invalidate-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
       .on('postgres_changes', { event: '*', schema: 'public', table: 'team_log_meeting_items' }, p => invalidateMeetingPart('items', meetingIdOf(p)))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'team_log_meeting_progress' }, p => invalidateMeetingPart('progress', meetingIdOf(p)))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'team_log_report_updates' }, p => invalidateReportCache(meetingIdOf(p)))

@@ -811,7 +811,7 @@ export default function PaperTower() {
     let timer: ReturnType<typeof setTimeout> | null = null
     let catchingUp = false
     const soon = () => { if (timer) clearTimeout(timer); timer = setTimeout(() => { void load() }, 150) }
-    const ch = supabase.channel('paper-tower')
+    const ch = supabase.channel(`paper-tower-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
       .on('postgres_changes', { event: '*', schema: 'public', table: 'paper_towers' }, soon)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'paper_tower_moves' }, soon)
       .subscribe(status => { if (status === 'SUBSCRIBED') soon() })
