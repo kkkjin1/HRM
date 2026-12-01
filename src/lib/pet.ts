@@ -2,6 +2,7 @@
 
 // 🐶 팀 강아지(호떡) — 상태는 DB 함수 pet_state() 하나로 받고, 행동은 pet_act()로만 한다(규칙은 DB가 판정).
 // 홈 박스·상단 알림 알약·상세 창이 같은 상태를 보므로 여기 한 곳(모듈 저장소)에서 한 번만 받고 실시간 1채널로 맞춘다.
+import { coinsChanged } from '@/lib/coins'
 import { useEffect, useSyncExternalStore } from 'react'
 import { createClient } from '@/lib/supabase/client'
 
@@ -280,6 +281,7 @@ export async function petFund(item: string, amount: number): Promise<{ ok: true;
   const { data, error } = await createClient().rpc('pet_fund', { p_item: item, p_amount: amount })
   if (error) return { ok: false, error: petErrorText(error.message) }
   void reloadPet()
+  coinsChanged()
   return data as { ok: true; put: number; funded: number; price: number; done: boolean; coins: number }
 }
 

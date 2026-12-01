@@ -76,6 +76,7 @@ import { BIG_MAPS as BB_BIG_MAPS, MAPS as BB_MAPS, MAP_ORDER as BB_MAP_ORDER, SM
 import PgModal from '@/components/playground/PgModal'
 import { useSoccerHub } from '@/components/playground/soccer/SoccerHub'
 import { useBrawlHub } from '@/components/playground/BrawlHub'
+import { gameReward, rewardText } from '@/lib/coins'
 
 type Row = { member_id: string; x: number; y: number; side: Side; message: string | null; attempts: number }
 type Spot = { x: number; z: number; jy: number; side: Side; facing: 1 | -1; message: string | null; falls: number; tumbling: boolean }
@@ -1484,6 +1485,7 @@ export default function PlaygroundWidget({ onClose, onOpenBaseball, baseballOpen
                 const result = st.winner === 'draw' ? 'draw' : mine && st.winner === mine.team ? 'win' : 'lose'
                 toast(result === 'win' ? '🏆 포격전 승리!' : result === 'draw' ? '🤝 포격전 무승부' : '😵 포격전 패배')
                 void fortProfile.record(ses.fid, result, ses.humans, st.mode)
+                void gameReward('fort', ses.fid, result, 0, ses.humans).then(got => { const t = rewardText(got); if (t) toast(t) })
                 if (ses.humans > 1 && ses.hostId === myId) {
                   const team = (t: 'A' | 'B') => st.players.filter(p => p.team === t).map(p => (isCpuId(p.id) ? 'CPU' : nickOf(p.id))).join('·')
                   const text = st.winner === 'draw' ? `💥 포격전 ${team('A')} vs ${team('B')} 무승부` : `💥 포격전 ${team(st.winner as 'A' | 'B')} 승리! (vs ${team(st.winner === 'A' ? 'B' : 'A')})`

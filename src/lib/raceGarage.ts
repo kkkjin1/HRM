@@ -10,6 +10,7 @@
 // 장착 상태(equipped jsonb): 부위마다 true/'own' = 일반 부품, 구단 키('kia' 등) = 그 구단 선물 버전.
 // 차체는 body(차종 10종, lib/raceCars.ts) + bodyTeam(선물 버전일 때만).
 
+import { COINS_CHANGED, coinsChanged } from '@/lib/coins'
 import { useCallback, useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { teamOf, type TeamKey } from '@/lib/baseballGear'
@@ -133,6 +134,12 @@ export function useRaceGarage(myId: string | null) {
     setTickets(r.tickets)
   }
   const load = useCallback(async () => { apply(await fetchAll()) }, [fetchAll])
+  // 코인은 지갑 하나(lib/coins.ts) — 옷장·호떡·격투기·포격전에서 바뀌어도 다시 읽는다
+  useEffect(() => {
+    const on = () => { void load() }
+    window.addEventListener(COINS_CHANGED, on)
+    return () => window.removeEventListener(COINS_CHANGED, on)
+  }, [load])
   useEffect(() => {
     let active = true
     fetchAll().then(r => { if (active) apply(r) })
@@ -167,9 +174,9 @@ export function useRaceGarage(myId: string | null) {
     if (!myId) return null
     const { data, error } = await createClient().rpc('race_reward', { p_member: myId, p_rid: rid, p_rank: rank, p_humans: humans })
     if (error) return null
-    void load()
+    coinsChanged()
     return typeof data === 'number' ? data : null
-  }, [myId, load])
+  }, [myId])
   // 관리자 선물 — days 0 = 영구, 1 = 오늘만(1일권)
   const gift = useCallback(async (to: string, part: RacePart, team: TeamKey | null, days: 0 | 1, message: string): Promise<string | null> => {
     if (!myId) return '로그인 계정과 팀원이 연결되지 않았어요'

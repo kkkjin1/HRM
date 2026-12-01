@@ -18,6 +18,7 @@ import { bwCount, useBrawlRooms, type BwGameRelay, type BwMapPick, type BwRoomMs
 import { getServerOffset } from '@/lib/serverClock'
 import type { Member } from '@/lib/members'
 import { displayName } from '@/lib/members'
+import { gameReward, rewardText } from '@/lib/coins'
 
 export const BRAWL_COLORS = ['#E0A526', '#3B82F6', '#EF4444', '#22C55E', '#EC4899']
 const CPU_NAMES = ['🤖 로봇 곰', '🤖 로봇 여우', '🤖 로봇 너구리', '🤖 로봇 수달', '🤖 로봇 펭귄']
@@ -62,6 +63,11 @@ export function useBrawlHub(opts: {
     const meF = r.ranking.find(f => f.id === myId)
     toast(r.winner?.id === myId ? '🥊 우승! 🏆' : `🥊 ${meF?.place ?? '-'}위`)
     const ses = rooms.session
+    // 🪙 코인(지갑 하나 — lib/coins.ts): 판에 있던 사람만, 판(bid)마다 한 번
+    if (ses && meF && !meF.cpu) {
+      const humans = r.ranking.filter(f => !f.cpu).length
+      void gameReward('brawl', ses.bid, r.winner?.id === myId ? 'win' : 'lose', meF.place ?? 0, humans).then(got => { const t = rewardText(got); if (t) toast(t) })
+    }
     if (!ses || !myId || ses.hostId !== myId || ses.players.filter(Boolean).length < 2) return
     const humans = r.ranking.filter(f => !f.cpu)
     const text = `🥊 격투기 ${BRAWL_MAPS[ses.map].emoji} ${BRAWL_MAPS[ses.map].name} — 🏆 ${r.winner?.name ?? '?'}${humans.length > 1 ? ` (${humans.map(f => `${f.place}위 ${f.name}`).join(' · ')})` : ''}`

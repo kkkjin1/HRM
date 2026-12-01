@@ -4,6 +4,7 @@
 // 가격·무료 부품·업적 조건·보상은 SQL(bomb_part_price · bomb_has · bomb_reward)과 같아야 한다 — 바꾸면 양쪽 같이.
 // 쓰기는 전부 DB 함수(로그인 계정으로 본인 확인). 이 파일은 화면에 보여줄 값만 계산한다.
 
+import { coinsChanged } from '@/lib/coins'
 import { useCallback, useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import type { CritterLook } from '@/components/playground/bomb/Critter'
@@ -108,6 +109,7 @@ export function useBombCloset(myId: string | null) {
     const { data, error } = await createClient().rpc('bomb_buy', { p_part: part })
     if (error) return errText(error)
     setMine(data as ClosetRow)
+    coinsChanged()
     return null
   }, [])
 
@@ -115,6 +117,7 @@ export function useBombCloset(myId: string | null) {
     const { data, error } = await createClient().rpc('bomb_gift', { p_to: to, p_part: part, p_message: message })
     if (error) return errText(error)
     setMine(data as ClosetRow)
+    coinsChanged()
     return null
   }, [])
 
@@ -126,6 +129,7 @@ export function useBombCloset(myId: string | null) {
     if (error || !data) return null
     const d = data as { coins: number; unlocked: string[]; closet: ClosetRow; dup?: boolean }
     setMine(d.closet)
+    if (d.coins > 0) coinsChanged()
     return { coins: d.coins, unlocked: d.unlocked ?? [] }
   }, [])
 
