@@ -13,6 +13,7 @@ import { equipFromSlots, NO_EQUIP, type Equip } from '@/lib/baseballGear'
 import { DOODLE_PALETTE } from '@/lib/data'
 import { useMembers } from '@/lib/useMembers'
 import { affectionOf, likesOf, petAct, type PetState } from '@/lib/pet'
+import { catEventAt, lerp, type CatKind } from '@/lib/petMeetEvents'
 
 const FW = 760 // 마당 크기(논리 px)
 const FH = 320
@@ -34,6 +35,13 @@ function visitPlan(sorted: string[], sulky: string | null, aff: Map<string, numb
   return plan
 }
 const SEND_MS = 120
+const BALL_FLY = 700 // 공이 날아가는 시간(ms)
+const BALL_DROP = 1600 // 갖다 놓고 기다리는 시간
+
+// mood: 던진 사람에 따라 — normal 신나서 / lazy 애정도가 1등의 절반도 안 되면 느릿느릿 / snub 제일 서운한 사람이면 물고 딴 사람(1등)한테, 혼자면 집 앞으로
+type BallMood = 'normal' | 'lazy' | 'snub'
+type Ball = { by: string; x0: number; y0: number; x1: number; y1: number; at: number; phase: 'fly' | 'ground' | 'carry' | 'drop'; until: number; mood?: BallMood; to?: string | null }
+const HOUSE = { x: FW - 60, y: TOP + 24 } // 🏡 앞
 
 type Pos = { x: number; y: number; f: 1 | -1 }
 type Other = Pos & { until: number }
@@ -51,7 +59,8 @@ export default function PetMeet({ state, nameOf, memberIds, onClose, demo }: { s
   const [left, setLeft] = useState(MEET_MS / 1000)
   const [equips, setEquips] = useState<Map<string, Equip>>(new Map())
   const [present, setPresent] = useState<string[]>([]) // 나 말고 들어와 있는 사람
-  const [dogView, setDogView] = useState<{ target: string | null; visit: string | null; pose: Pose; mode: 'alone' | 'visit' | 'fake'; fake: 'go' | 'huff' | 'back' | null; secs: number }>({ target: null, visit: null, pose: 'stand', mode: 'alone', fake: null, secs: 0 })
+  const [dogView, setDogView] = useState<{ target: string | null; visit: string | null; pose: Pose; mode: 'alone' | 'visit' | 'fake'; fake: 'go' | 'huff' | 'back' | null; secs: number
+    say: string | null; catSay: string | null; cat: CatKind | null; rubWho: string | null; ballBy: string | null; ballPhase: Ball['phase'] | null; ballMood: BallMood; ballTo: string | null; sad: boolean }>({ target: null, visit: null, pose: 'stand', mode: 'alone', fake: null, secs: 0, say: null, catSay: null, cat: null, rubWho: null, ballBy: null, ballPhase: null, ballMood: 'normal', ballTo: null, sad: false })
 
   const myPos = useRef<Pos>({ x: 200 + (me.charCodeAt(0) % 12) * 10, y: 230, f: 1 }) // 시작 자리는 사람마다 조금씩 다르게
   const others = useRef(new Map<string, Other>())
@@ -60,6 +69,12 @@ export default function PetMeet({ state, nameOf, memberIds, onClose, demo }: { s
   const goal = useRef<{ x: number; y: number } | null>(null) // 탭·클릭한 곳
   const els = useRef(new Map<string, HTMLDivElement>())
   const dogEl = useRef<HTMLDivElement | null>(null)
+  const catEl = useRef<HTMLDivElement | null>(null)
+  const ballEl = useRef<HTMLDivElement | null>(null)
+  const cat = useRef({ x: -60, y: 235, f: 1 as 1 | -1 })
+  const ball = useRef<Ball | null>(null) // ⚾ 지금 날아가거나 호떡이 물고 있는 공(한 번에 하나)
+  const sendBallRef = useRef<(b: Ball) => void>(() => {})
+  const [ballBusy, setBallBusy] = useState(false)
   const fieldRef = useRef<HTMLDivElement | null>(null)
   const [scale, setScale] = useState(1)
   const aff = useMemo(() => affectionOf(state, memberIds), [state, memberIds])
@@ -67,6 +82,8 @@ export default function PetMeet({ state, nameOf, memberIds, onClose, demo }: { s
   useEffect(() => { affRef.current = aff }, [aff])
   const worst = useMemo(() => likesOf(state, memberIds).worst, [state, memberIds])
   const worstRef = useRef(worst)
+  const nameRef = useRef(nameOf)
+  useEffect(() => { nameRef.current = nameOf }, [nameOf])
   useEffect(() => { worstRef.current = worst }, [worst])
 
   // 들어가기 — 하루 1번(3분 안이면 다시 들어올 수 있음)
@@ -151,7 +168,13 @@ export default function PetMeet({ state, nameOf, memberIds, onClose, demo }: { s
           const o = others.current.get(p.id)
           if (o) { o.x = p.x; o.y = p.y; o.f = p.f }
         })
+        .on('broadcast', { event: 'ball' }, ({ payload }) => {
+          // 남이 던진 공 — 시계 차이가 있으니 받은 시각부터 날아가게
+          const b = payload as Ball
+          if (!ball.current) ball.current = { ...b, at: Date.now(), phase: 'fly', until: 0 }
+        })
         .subscribe(st => { if (st === 'SUBSCRIBED') void c.track({ until, x: myPos.current.x, y: myPos.current.y }) })
+      sendBallRef.current = (b: Ball) => { void c.send({ type: 'broadcast', event: 'ball', payload: b }) }
       let last = 0
       sendRef.current = (p: Pos) => {
         const now = Date.now()
@@ -166,9 +189,29 @@ export default function PetMeet({ state, nameOf, memberIds, onClose, demo }: { s
       dead = true
       if (sweep) clearInterval(sweep)
       sendRef.current = () => {}
+      sendBallRef.current = () => {}
       if (ch) { const c = ch; void c.untrack(); void supabase.removeChannel(c) }
     }
   }, [phase, until, me, state.today, demo])
+
+  // ⚾ 공 던지기 — 보는 쪽으로 170~280px(벽 쪽이면 반대로). 같이 들어온 사람 화면에도 날아간다
+  const throwBall = () => {
+    if (phase !== 'in' || ball.current) return
+    const p = myPos.current
+    const dist = 170 + Math.random() * 110
+    let x1 = clampX(p.x + p.f * dist)
+    if (Math.abs(x1 - p.x) < 90) { p.f = (p.f * -1) as 1 | -1; x1 = clampX(p.x + p.f * dist) }
+    // 던진 사람 대접 — 던질 때 정해서 같이 보낸다(모든 화면이 같게)
+    const now = Date.now()
+    const here = [me, ...[...others.current.entries()].filter(([, o]) => o.until > now).map(([id]) => id)]
+    const a = affRef.current, mine = a.get(me) ?? 0, top = Math.max(...here.map(id => a.get(id) ?? 0))
+    const mood: BallMood = worstRef.current === me ? 'snub' : here.length > 1 && top > 0 && mine < top * 0.5 ? 'lazy' : 'normal'
+    const b: Ball = { by: me, x0: p.x + p.f * 14, y0: p.y, x1, y1: clampY(p.y + (Math.random() - 0.5) * 100), at: now, phase: 'fly', until: 0, mood }
+    ball.current = b
+    sendBallRef.current(b)
+  }
+  const throwRef = useRef(throwBall)
+  useEffect(() => { throwRef.current = throwBall })
 
   // 키보드
   useEffect(() => {
@@ -176,6 +219,7 @@ export default function PetMeet({ state, nameOf, memberIds, onClose, demo }: { s
     const down = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase()
       if (k === 'escape') { onClose(); return }
+      if (k === ' ' || k === 'e') { e.preventDefault(); if (!e.repeat) throwRef.current(); return }
       if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'a', 'd', 'w', 's'].includes(k)) { e.preventDefault(); keys.current.add(k); goal.current = null }
     }
     const up = (e: KeyboardEvent) => keys.current.delete(e.key.toLowerCase())
@@ -242,10 +286,101 @@ export default function PetMeet({ state, nameOf, memberIds, onClose, demo }: { s
         if (fake === 'back') target = top
         else stopShort = 120 // 다 가지 않고 중간쯤에서 멈춤
       }
-      const tp = target === me ? myPos.current : others.current.get(target)
+      const posOf = (id: string) => (id === me ? myPos.current : others.current.get(id))
+      const tp = posOf(target)
       const d0 = dog.current
       let pose: Pose = 'sit'
-      if (tp) {
+      // 호떡을 (tx, ty)로 — 도착했으면 true
+      const go = (tx: number, ty: number, mul = 1) => {
+        tx = clampX(tx); ty = clampY(ty)
+        const ddx = tx - d0.x, ddy = ty - d0.y, dd = Math.hypot(ddx, ddy)
+        if (dd <= 6) return true
+        const step = Math.min(dd, DOG_SPEED * mul * dt)
+        d0.x += (ddx / dd) * step; d0.y += (ddy / dd) * step
+        if (Math.abs(ddx) > 2) d0.f = ddx > 0 ? 1 : -1
+        pose = 'walk'
+        return false
+      }
+      let say: string | null = null, catSay: string | null = null, sad = false, rubWho: string | null = null
+      const c = cat.current
+      const faceCat = () => { d0.f = c.x >= d0.x ? 1 : -1 }
+      // 🐈 돌발 고양이(날짜+시계로 정해져 모두 같은 때) — 이 동안은 고양이 반응이 먼저
+      const ev = catEventAt(state.today, now)
+      if (ev) {
+        const t = ev.t, s = ev.side
+        const E = s < 0 ? -60 : FW + 60, in1: 1 | -1 = s < 0 ? 1 : -1
+        const P = { x: s < 0 ? 250 : FW - 250, y: 235 }
+        if (ev.kind === 'chase') { // 도망: 나타났다가 호떡이 쫓아가면 반대편으로 줄행랑
+          const X = s < 0 ? FW + 80 : -80
+          if (t < 1500) { c.x = lerp(E, P.x, t / 1500); c.y = P.y; c.f = in1 }
+          else if (t < 2100) { c.x = P.x; c.y = P.y; catSay = '야옹?' }
+          else { const k = (t - 2100) / 2600; c.x = lerp(P.x, X, k); c.y = lerp(P.y, 205, k); c.f = in1; catSay = k < 1 ? '냐악!' : null }
+          if (t < 2100) { pose = 'stand'; faceCat(); say = t > 1300 ? '멍?!' : null }
+          else if (t < 5600) { if (go(c.x - in1 * 50, c.y + 4, 1.7)) pose = 'stand'; say = '멍멍멍!' }
+          else { pose = 'sit'; say = '헥헥… 놓쳤다' }
+        } else if (ev.kind === 'punch') { // 냥펀치: 킁킁 다가갔다가 한 대 맞고 깨갱
+          if (t < 1800) { c.x = lerp(E, P.x, t / 1800); c.y = P.y; c.f = in1 }
+          else if (t < 5500) { c.x = P.x; c.y = P.y; c.f = d0.x >= c.x ? 1 : -1; catSay = t < 2700 ? '냥펀치! 👊' : '😼 흥' }
+          else { c.x = lerp(P.x, E, (t - 5500) / 1500); c.f = (in1 * -1) as 1 | -1 }
+          const away = d0.x >= c.x ? 1 : -1
+          if (t < 2200) { if (go(c.x + away * 46, c.y + 4)) { pose = 'sniff'; faceCat() } say = t > 900 ? '킁킁' : null }
+          else if (t < 4200) { if (go(c.x + away * 160, c.y + 12, 2.2)) { pose = 'sit'; faceCat() } else pose = 'jump'; say = '깨갱!'; sad = true }
+          else { pose = 'sit'; faceCat(); sad = t < 5800; say = t < 5800 ? '끼잉…' : null }
+        } else if (ev.kind === 'rub') { // 부비부비: 고양이가 한 사람한테 부비고, 호떡은 질투
+          const ids = [...here].sort()
+          rubWho = ids[ev.seed % ids.length]
+          const rp = posOf(rubWho) ?? myPos.current
+          const cx = rp.x + (s < 0 ? -34 : 34)
+          if (t < 2000) { c.x = lerp(E, cx, t / 2000); c.y = lerp(P.y, rp.y + 2, t / 2000); c.f = in1 }
+          else if (t < 5500) { c.x = cx; c.y = rp.y + 2; c.f = rp.x >= c.x ? 1 : -1; catSay = '부비부비 😻' }
+          else { c.x = lerp(cx, E, (t - 5500) / 1500); c.f = (in1 * -1) as 1 | -1 }
+          if (t < 1200) { pose = 'stand'; faceCat(); say = '멍?' }
+          else if (t < 5500) { if (go(rp.x - (s < 0 ? -1 : 1) * 48, rp.y + 4, 1.4)) { pose = 'jump'; d0.f = rp.x >= d0.x ? 1 : -1 } say = '멍! 내 사람이야!' }
+          else pose = 'sit'
+        } else { // 하악: 담장 위에서 하악 — 호떡이 겁먹고 뒷걸음
+          const fy = TOP + 4
+          if (t < 1500) { c.x = lerp(E, P.x, t / 1500); c.y = lerp(P.y, fy, t / 1500); c.f = in1 }
+          else if (t < 5000) { c.x = P.x; c.y = fy; c.f = d0.x >= c.x ? 1 : -1; catSay = '하악! 😾' }
+          else { c.x = lerp(P.x, E, (t - 5000) / 2000); c.y = fy; c.f = (in1 * -1) as 1 | -1 }
+          const away = d0.x >= c.x ? 1 : -1
+          if (t < 2600) { if (go(c.x + away * 80, c.y + 40)) { pose = 'sniff'; faceCat() } say = t > 1500 ? '으르르…' : null }
+          else if (t < 5000) { if (go(c.x + away * 190, c.y + 70, 1.3)) { pose = 'sit'; faceCat() } sad = true; say = '끼잉…' }
+          else pose = 'sit'
+        }
+      }
+      // ⚾ 공: 떨어진 데로 달려가 물고 → 던진 사람한테 갖다 놓기(고양이 있을 땐 잠깐 멈췄다가 이어서)
+      const b = ball.current
+      let bx = 0, byy = 0, bz = 0
+      if (b) {
+        const k = (now - b.at) / BALL_FLY
+        if (b.phase === 'fly' && k >= 1) b.phase = 'ground'
+        if (!ev) {
+          const lazy = b.mood === 'lazy'
+          if (b.phase === 'fly' || b.phase === 'ground') {
+            if (go(b.x1, b.y1 + 2, lazy ? 0.55 : 1.6) && b.phase === 'ground') b.phase = 'carry'
+            else if ((pose as Pose) !== 'walk') { pose = 'stand'; d0.f = b.x1 >= d0.x ? 1 : -1 }
+            say = lazy ? '귀찮은데…' : '⚾!'
+          } else if (b.phase === 'carry') {
+            // 서운한 사람 공은 1등(던진 사람 빼고)한테, 아무도 없으면 집 앞으로
+            if (b.mood === 'snub' && b.to === undefined) b.to = sorted.find(id => id !== b.by) ?? null
+            const dest = b.mood === 'snub' ? (b.to ? posOf(b.to) : HOUSE) : posOf(b.by)
+            const bp = dest ?? myPos.current
+            const side = d0.x <= bp.x ? -1 : 1
+            if (b.mood === 'snub') say = '흥!'
+            if (go(bp.x + side * 46, bp.y + 4, lazy ? 0.6 : 1.4)) { b.phase = 'drop'; b.until = now + BALL_DROP + (b.mood === 'normal' ? 0 : 600); b.x1 = d0.x + d0.f * 26; b.y1 = d0.y + 2 }
+          } else {
+            if (b.mood === 'snub') { pose = 'sit'; say = b.to ? `흥! ${b.to === me ? '너' : nameRef.current(b.to)} 줄 거야` : '흥, 내 꺼야'; const bp = posOf(b.by); if (bp) d0.f = bp.x >= d0.x ? -1 : 1 } // 던진 사람한텐 등 돌림
+            else if (lazy) { pose = 'sit'; say = '…여기.'; const bp = posOf(b.by); if (bp) d0.f = bp.x >= d0.x ? 1 : -1 }
+            else { pose = 'jump'; const bp = posOf(b.by); if (bp) d0.f = bp.x >= d0.x ? 1 : -1; say = '또 던져 줘! ⚾' }
+          }
+        }
+        if (b.phase === 'drop' && b.until && now > b.until) ball.current = null
+        if (b.phase === 'fly') { bx = lerp(b.x0, b.x1, k); byy = lerp(b.y0, b.y1, k); bz = Math.sin(Math.PI * Math.min(1, k)) * 90 }
+        else if (b.phase === 'carry') { bx = d0.x + d0.f * 30; byy = d0.y; bz = 24 }
+        else { bx = b.x1; byy = b.y1 }
+      }
+      if (ev || b) { /* 고양이·공이 먼저 — 평소 들르기는 쉼 */ }
+      else if (tp) {
         const side = d0.x <= tp.x ? -1 : 1 // 사람의 가까운 쪽 옆에
         const tx = clampX(tp.x + side * (46 + stopShort)), ty = clampY(tp.y + 4)
         const ddx = tx - d0.x, ddy = ty - d0.y
@@ -261,15 +396,21 @@ export default function PetMeet({ state, nameOf, memberIds, onClose, demo }: { s
       }
       const mode: 'alone' | 'visit' | 'fake' = here.length === 1 ? 'alone' : seg.fake ? 'fake' : 'visit'
       const secs = seg.fake ? 0 : Math.max(1, Math.ceil((seg.ms - at) / 1000))
-      const key = `${seg.id}|${target}|${pose}|${mode}|${fake}|${secs}`
-      if (key !== shown) { shown = key; setDogView({ target, visit: seg.id, pose, mode, fake, secs }) }
+      const nb = ball.current
+      const key = `${seg.id}|${target}|${pose}|${mode}|${fake}|${secs}|${say}|${catSay}|${ev?.kind}|${rubWho}|${nb?.by}|${nb?.phase}|${nb?.mood}|${nb?.to}|${sad}`
+      if (key !== shown) { shown = key; setDogView({ target, visit: seg.id, pose, mode, fake, secs, say, catSay, cat: ev?.kind ?? null, rubWho, ballBy: nb?.by ?? null, ballPhase: nb?.phase ?? null, ballMood: nb?.mood ?? 'normal', ballTo: nb?.to ?? null, sad }); setBallBusy(!!nb) }
       place(els.current.get(me), myPos.current.x, myPos.current.y, myPos.current.f)
       for (const [id, o] of others.current) place(els.current.get(id), o.x, o.y, o.f)
       place(dogEl.current, d0.x, d0.y, d0.f)
+      if (catEl.current) { catEl.current.style.opacity = ev ? '1' : '0'; if (ev) place(catEl.current, c.x, c.y, (c.f * -1) as 1 | -1) } // 🐈 이모지는 왼쪽을 봐서 뒤집어 그린다
+      if (ballEl.current) {
+        ballEl.current.style.opacity = nb ? '1' : '0'
+        if (nb) { ballEl.current.style.transform = `translate(${bx.toFixed(1)}px, ${(byy - bz).toFixed(1)}px)`; ballEl.current.style.zIndex = String(Math.round(byy) + (nb.phase === 'carry' ? 1000 : 0)) }
+      }
     }
     raf = requestAnimationFrame(loop)
     return () => cancelAnimationFrame(raf)
-  }, [phase, me])
+  }, [phase, me, state.today])
 
   const memberMap = useMemo(() => new Map(members.map(m => [m.id, m])), [members])
   const look = (id: string) => ({ equip: equips.get(id) ?? NO_EQUIP, palette: DOODLE_PALETTE[(memberMap.get(id)?.color_key ?? 0) % 8] })
@@ -282,7 +423,20 @@ export default function PetMeet({ state, nameOf, memberIds, onClose, demo }: { s
   }
 
   const who = (id: string | null) => (id === me ? '나' : nameOf(id ?? ''))
-  const status = dogView.mode === 'alone' ? `${pet.name}가 나만 졸졸 따라와요 🐾`
+  const catStatus: Record<CatKind, string> = {
+    chase: `🐈 고양이 등장! ${pet.name}가 쫓아가요`,
+    punch: dogView.say === '깨갱!' || dogView.say === '끼잉…' ? `🐈 냥펀치 맞았어요! ${pet.name} 깨갱 😿` : `🐈 낯선 고양이! ${pet.name}가 킁킁 다가가는데…`,
+    rub: `🐈 고양이가 ${who(dogView.rubWho)}한테 부비부비 — ${pet.name} 질투 폭발`,
+    hiss: `🐈 담장 위 고양이가 하악! ${pet.name}가 겁먹었어요`,
+  }
+  const bm = dogView.ballMood
+  const thrower = dogView.ballBy === me ? '내가' : `${who(dogView.ballBy)}가`
+  const ballStatus = bm === 'snub'
+    ? (dogView.ballPhase === 'carry' || dogView.ballPhase === 'drop' ? `💢 ${thrower} 던진 공은 안 갖다줘요 — ${dogView.ballTo ? `${who(dogView.ballTo)}한테 줘 버렸어요` : '집 앞에 물고 가 버렸어요'}` : `⚾ ${thrower} 던진 공… 물긴 물러 가요`)
+    : bm === 'lazy'
+      ? (dogView.ballPhase === 'drop' ? `⚾ ${who(dogView.ballBy)}한테 마지못해 갖다줬어요` : `⚾ ${thrower} 던진 공 — 느릿느릿…`)
+      : dogView.ballPhase === 'carry' ? `⚾ 공 물고 ${who(dogView.ballBy)}한테 가요` : dogView.ballPhase === 'drop' ? `⚾ ${who(dogView.ballBy)}한테 공 갖다줬어요! 또 던져 달래요` : `⚾ ${thrower} 던진 공 쫓아가는 중`
+  const status = dogView.cat ? catStatus[dogView.cat] : dogView.ballPhase ? ballStatus : dogView.mode === 'alone' ? `${pet.name}가 나만 졸졸 따라와요 🐾`
     : dogView.mode === 'fake' ? (dogView.fake === 'go' ? `${who(dogView.visit)}한테 가는 줄 알았는데…` : dogView.fake === 'huff' ? `흥! ${who(dogView.visit)}한테 아직 서운하대요 💨` : `…홱 돌아서 가 버렸어요 💢`)
     : `${who(dogView.visit)}한테 놀러 왔어요 💛 (${dogView.secs}초 더)`
 
@@ -328,9 +482,17 @@ export default function PetMeet({ state, nameOf, memberIds, onClose, demo }: { s
                 )
               })}
               <div ref={dogEl} className="absolute left-0 top-0 will-change-transform" style={{ marginLeft: -40, marginTop: -66, width: 80, zIndex: 999 }}>
-                <div><PetDog breed="shiba" age={Math.max(1, pet.age)} mood={dogView.fake === 'huff' ? 'sad' : dogView.mode === 'alone' || dogView.target === me ? 'happy' : 'normal'} pose={dogView.pose} outfit={pet.outfit as never} /></div>
-                {dogView.fake === 'huff' && <span className="absolute left-1/2 -translate-x-1/2 -top-5 whitespace-nowrap rounded-full bg-white px-2 text-[12px] font-bold text-[#D9473F] shadow">흥! 💨</span>}
+                <div><PetDog breed="shiba" age={Math.max(1, pet.age)} mood={dogView.sad || dogView.fake === 'huff' ? 'sad' : dogView.ballPhase ? (dogView.ballMood === 'normal' ? 'happy' : 'normal') : dogView.mode === 'alone' || dogView.target === me ? 'happy' : 'normal'} pose={dogView.pose} outfit={pet.outfit as never} /></div>
+                {dogView.fake === 'huff' && !dogView.say && <span className="absolute left-1/2 -translate-x-1/2 -top-5 whitespace-nowrap rounded-full bg-white px-2 text-[12px] font-bold text-[#D9473F] shadow">흥! 💨</span>}
+                {dogView.say && <span className="absolute left-1/2 -translate-x-1/2 -top-5 whitespace-nowrap rounded-full bg-white px-2 text-[12px] font-bold text-[#8A5A1E] shadow">{dogView.say}</span>}
               </div>
+              {/* 🐈 돌발 고양이 */}
+              <div ref={catEl} className="pointer-events-none absolute left-0 top-0 will-change-transform" style={{ marginLeft: -20, marginTop: -40, opacity: 0 }}>
+                <div className="text-[34px] leading-none">🐈</div>
+                {dogView.catSay && <span className="absolute left-1/2 -translate-x-1/2 -top-5 whitespace-nowrap rounded-full bg-[#1F2933] px-2 text-[11.5px] font-bold text-white shadow">{dogView.catSay}</span>}
+              </div>
+              {/* ⚾ 공 */}
+              <div ref={ballEl} className="pointer-events-none absolute left-0 top-0 will-change-transform text-[22px] leading-none" style={{ marginLeft: -11, marginTop: -20, opacity: 0 }} aria-hidden>⚾</div>
               {phase === 'over' && (
                 <div className="absolute inset-0 z-[2000] flex items-center justify-center bg-black/35">
                   <div className="rounded-2xl bg-white px-6 py-4 text-center shadow-xl">
@@ -343,8 +505,11 @@ export default function PetMeet({ state, nameOf, memberIds, onClose, demo }: { s
             </div>
           </div>
         )}
-        <p className="mt-2 text-[12px] text-[#6B5B3E]">{phase === 'in' ? status : ' '}</p>
-        <p className="text-[11px] text-[#9C9C96]">←→↑↓(WASD)로 걷거나 마당을 눌러 이동 · 같이 들어온 사람을 한 명씩 들러요 — 친할수록 오래 · 제일 서운한 사람한텐 가다가 홱</p>
+        <div className="mt-2 flex items-center gap-2">
+          <p className="min-w-0 flex-1 text-[12px] text-[#6B5B3E]">{phase === 'in' ? status : ' '}</p>
+          {phase === 'in' && <button type="button" onClick={throwBall} disabled={ballBusy} className="shrink-0 rounded-full bg-[#F0A24A] px-3.5 py-1.5 text-[13px] font-bold text-white shadow-sm active:scale-95 disabled:opacity-40">⚾ 공 던지기 <span className="text-[11px] font-medium opacity-80">Space</span></button>}
+        </div>
+        <p className="text-[11px] text-[#9C9C96]">←→↑↓(WASD)로 걷거나 마당을 눌러 이동 · Space로 공 던지기 · 가끔 고양이가 나타나요 · 같이 들어온 사람을 한 명씩 들러요 — 친할수록 오래 · 제일 서운한 사람한텐 가다가 홱</p>
       </div>
     </div>
   )
