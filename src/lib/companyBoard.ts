@@ -11,6 +11,14 @@
 // - 누군가 3바퀴를 다 돌면 그 자리에서 판 끝 → 자산(현금 + 장소 값) 1위 우승. 돈이 모자라면 파산(그 사람만 빠짐)
 // - 차례가 평일 근무시간 기준 4시간 넘게 멈추면 누구 화면에서든 자동으로 굴려 준다(사지는 않음)
 
+// 얼굴 글자 자동 규칙(지정이 없을 때): 이모지 빼고, 띄어쓰기가 있으면 낱말 첫 글자(특별한 그린 → 특그), 아니면 앞 두 글자
+export function badgeFrom(name: string) {
+  const t = name.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').trim()
+  const words = t.split(/\s+/).filter(Boolean)
+  if (words.length > 1) return words.map(w => w[0]).join('').slice(0, 2)
+  return t.slice(0, 2) || '?'
+}
+
 export const START_CASH = 1500
 export const SALARY = 200
 export const LAPS = 3

@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { INVEST_STEPS, LAPS, MAX_LEVEL, N_TILES, TILES, TRIP, assets, canAct, current, feeAt, investRoom, lastPay, monopoly, payHistory, tierOf, tollOf, tollStats, GROUP_COLORS, type Action, type BoardState, type LogLine } from '@/lib/companyBoard'
 
-export type BoardPeople = { nameOf: (id: string) => string; colorOf: (id: string) => string }
+export type BoardPeople = { nameOf: (id: string) => string; colorOf: (id: string) => string; badgeOf: (id: string) => string }
 
 // 칸 번호 → 7×7 격자 자리(열, 행). 출근=오른쪽 아래에서 시계 반대 방향
 export function cellOf(i: number): [number, number] {
@@ -25,7 +25,6 @@ export function cellOf(i: number): [number, number] {
 
 const DIE = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅']
 const CELL = 84
-const short = (name: string) => (name.length >= 3 ? name.slice(1, 3) : name) // 김진일 → 진일
 const won = (n: number) => n.toLocaleString('ko-KR')
 // 칸 위험도 3단계 — 걸려도 괜찮음 / 아픔 / 망함
 const TIER = [
@@ -257,7 +256,7 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
             <span className="mt-1 text-[11px] font-bold text-[#44403C]">{t.kind === 'place' ? t.name : t.name}</span>
             {t.price && !o && <span className="text-[10.5px] font-bold" style={{ color: tier!.ink }}>💰{t.price}</span>}
             {fee !== null && <span className="text-[11.5px] font-black" style={{ color: tier!.ink }}>💸{fee}{o!.lv > 0 ? ' ' + '★'.repeat(o!.lv) : ''}{(o!.inv ?? 0) > 0 ? ' 📈' : ''}</span>}
-            {o && <span className="absolute left-1 top-3 rounded-r-md rounded-tl-sm py-px pl-1 pr-1.5 text-[10px] font-black leading-tight text-white shadow-sm" style={{ background: ownerColor! }}>🚩{short(people.nameOf(o.id))}</span>}
+            {o && <span className="absolute -right-2 -top-2 z-[5] flex h-[26px] min-w-[26px] items-center justify-center rounded-full border-2 border-white px-0.5 text-[10px] font-black leading-none text-white shadow-md" style={{ background: ownerColor! }} title={`${people.nameOf(o.id)}의 땅`}>{people.badgeOf(o.id)}</span>}
           </button>
         )
       })}
@@ -417,7 +416,7 @@ function Avatar({ id, people, size, ring }: { id: string; people: BoardPeople; s
   return (
     <span className="flex items-center justify-center rounded-full border-2 border-white font-black text-white shadow"
       style={{ width: size, height: size, fontSize: size * 0.38, background: people.colorOf(id), outline: ring ? '3px solid #F97316' : undefined }}>
-      {short(people.nameOf(id))}
+      {people.badgeOf(id)}
     </span>
   )
 }

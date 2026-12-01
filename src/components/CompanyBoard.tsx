@@ -84,7 +84,7 @@ function MemberPicker({ meId, ids, people, busy, onCancel, onStart }: { meId: st
           return (
             <button key={id} type="button" disabled={id === meId} onClick={() => toggle(id)}
               className={`flex flex-col items-center gap-1 rounded-2xl border-2 px-2 py-1.5 transition-opacity ${on ? 'border-[#F97316] bg-[#FFF7ED]' : 'border-transparent opacity-40'}`}>
-              <span className="flex h-10 w-10 items-center justify-center rounded-full text-[14px] font-black text-white" style={{ background: people.colorOf(id) }}>{short(people.nameOf(id))}</span>
+              <span className="flex h-10 w-10 items-center justify-center rounded-full text-[14px] font-black text-white" style={{ background: people.colorOf(id) }}>{people.badgeOf(id)}</span>
               <span className="text-[12px] font-bold text-[#1C1917]">{people.nameOf(id)}{id === meId ? ' (나)' : ''}</span>
             </button>
           )
@@ -97,4 +97,3 @@ function MemberPicker({ meId, ids, people, busy, onCancel, onStart }: { meId: st
     </div>
   )
 }
-const short = (name: string) => (name.length >= 3 ? name.slice(1, 3) : name)

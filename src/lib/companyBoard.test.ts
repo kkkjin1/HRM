@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CARDS, LAPS, NIGHT, N_TILES, SALARY, START_CASH, TILES, TRIP, act, assets, autoAct, canAct, current, isStale, newBoard, payHistory, tollOf, tollStats, workMsBetween, type BoardState } from './companyBoard'
+import { CARDS, badgeFrom, LAPS, NIGHT, N_TILES, SALARY, START_CASH, TILES, TRIP, act, assets, autoAct, canAct, current, isStale, newBoard, payHistory, tollOf, tollStats, workMsBetween, type BoardState } from './companyBoard'
 
 const T0 = Date.UTC(2026, 11, 1, 1, 0) // 2026-12-01(화) 10:00 KST
 const ids = ['a', 'b', 'c']
@@ -150,5 +150,14 @@ describe('회사 한 바퀴 · 통행료 기록', () => {
     s = roll(s, 2) // c → a
     expect(s.pays).toHaveLength(2)
     expect(payHistory(s).map(p => p.from)).toEqual(['b', 'c'])
+  })
+})
+
+describe('회사 한 바퀴 · 얼굴 글자', () => {
+  it('이모지 빼고, 띄어쓰기면 낱말 첫 글자, 아니면 앞 두 글자', () => {
+    expect(badgeFrom('특별한 그린')).toBe('특그')
+    expect(badgeFrom('뤂🦫')).toBe('뤂')
+    expect(badgeFrom('주디요정🐰')).toBe('주디')
+    expect(badgeFrom('😾')).toBe('?')
   })
 })

@@ -11,7 +11,7 @@ import { useMembers } from '@/lib/useMembers'
 import { useCurrentMember } from '@/lib/useCurrentMember'
 import { displayName } from '@/lib/members'
 import { getServerOffset } from '@/lib/serverClock'
-import { act, autoAct, canAct, isStale, newBoard, type Action, type BoardState } from '@/lib/companyBoard'
+import { act, autoAct, badgeFrom, canAct, isStale, newBoard, type Action, type BoardState } from '@/lib/companyBoard'
 
 type Row = { id: number; state: BoardState; version: number; ended_at: string | null; local?: boolean } // local = 내가 화면에 먼저 반영한 값(저장 응답 전)
 // 서버에서 온 값이 지금 화면 값을 덮어도 되는지 — 더 옛 버전, 또는 내가 먼저 반영한 값과 같은 버전(= 반영 전 상태)이면 안 덮는다
@@ -20,6 +20,14 @@ const PALETTE = ['#3B82F6', '#EF4444', '#10B981', '#F59E0B', '#EC4899', '#14B8A6
 export const MAX_ACTIVE_GAMES = 5
 const RECENT_MS = 7 * 86400_000
 const COLS = 'id, state, version, ended_at'
+// 판 위 얼굴에 쓰는 짧은 이름(2026-12-01 사용자 지정). 이름 대신 멤버 id로 — 없으면 별명에서 자동(badgeFrom)
+const BADGE: Record<string, string> = {
+  '3cbb4fe6-d831-4385-b125-8ebe624c7dd4': '특그',
+  '8c2de749-0239-490c-b219-05ef45aaecda': '강정',
+  '9be2967c-a5cb-4830-acd3-e917f3bf38f2': '요미',
+  '11bdc4fa-9c29-434c-a974-fd6aa3c6ccdf': '뤂',
+  '1a3b6dc7-7de5-43c1-95db-760c6c315c02': '주디',
+}
 
 export function useCompanyBoard() {
   const { members } = useMembers()
@@ -36,6 +44,7 @@ export function useCompanyBoard() {
   const now = () => Date.now() + offsetRef.current
 
   const nameOf = useCallback((id: string) => displayName(members.find(m => m.id === id)) || '?', [members])
+  const badgeOf = useCallback((id: string) => BADGE[id] ?? badgeFrom(displayName(members.find(m => m.id === id)) || '?'), [members])
   const colorOf = useCallback((id: string) => PALETTE[(members.find(m => m.id === id)?.color_key ?? 0) % PALETTE.length], [members])
 
   const putRow = useCallback((r: Row, force = false) => {
@@ -141,6 +150,6 @@ export function useCompanyBoard() {
     state: game?.state ?? null, ended: !!game?.ended_at,
     canCreate: activeCount < MAX_ACTIVE_GAMES,
     members: members.map(m => ({ id: m.id })),
-    loaded, busy, error, meId: myId, people: { nameOf, colorOf }, onAct, newGame,
+    loaded, busy, error, meId: myId, people: { nameOf, colorOf, badgeOf }, onAct, newGame,
   }
 }
