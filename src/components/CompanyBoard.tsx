@@ -5,7 +5,7 @@
 import { useState } from 'react'
 import CompanyBoardView, { CompanyBoardModal, CompanyBoardSummary, type BoardPeople } from '@/components/CompanyBoardView'
 import { useCompanyBoard } from '@/lib/useCompanyBoard'
-import { LAP_CHOICES, LAPS, canAct } from '@/lib/companyBoard'
+import { LAP_CHOICES, LAPS, canAct, current } from '@/lib/companyBoard'
 
 export default function CompanyBoard() {
   const g = useCompanyBoard()
@@ -38,22 +38,36 @@ export default function CompanyBoard() {
   }
   return (
     <div>
-      {/* 판 칩: 내가 참가한 판이 둘 이상일 때 + 새 판 */}
-      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
-        {g.games.length > 1 && g.games.map((x, i) => {
+      {/* 내가 들어가 있는 판(2026-12-01): 한 개여도 늘 보인다 — 판마다 같이 하는 얼굴·누구 차례인지, 내 차례인 판은 주황으로 크게.
+          누르면 아래 카드가 그 판으로 바뀌고 "▶ 보는 중" 표시 */}
+      <div className="flex flex-col gap-1.5 px-1 pt-1">
+        <p className="text-center text-[12px] font-bold text-[#78716C]">내가 들어가 있는 판 {g.games.filter(x => !x.ended).length}개{g.games.some(x => !x.ended && !!g.meId && canAct(x.state, g.meId)) ? ' · 🎲 내 차례인 판이 있어요' : ''}</p>
+        {g.games.map((x, i) => {
           const myTurn = !x.ended && !!g.meId && canAct(x.state, g.meId)
+          const viewing = x.id === g.gameId
+          const turnId = current(x.state)?.id
           return (
             <button key={x.id} type="button" onClick={() => g.pick(x.id)}
-              className={`rounded-full px-3 py-1 text-[12px] font-bold ${x.id === g.gameId ? 'bg-[#1C1917] text-white' : 'bg-[#F5F5F4] text-[#57534E]'}`}>
-              {x.ended ? '🏆' : myTurn ? '🎲' : ''} 판 {g.games.length - i} · {x.state.players.length}명
+              className={`flex items-center gap-2 rounded-xl border-2 px-2.5 py-1.5 text-left transition-colors ${viewing ? 'border-[#1C1917]' : 'border-transparent'} ${myTurn ? 'bg-[#FFEDD5] hover:bg-[#FED7AA]' : x.ended ? 'bg-[#F5F5F4] opacity-70' : 'bg-[#FAFAF9] hover:bg-[#F5F5F4]'}`}>
+              <span className="w-[42px] shrink-0 text-[13px] font-black text-[#1C1917]">판 {g.games.length - i}</span>
+              <span className="flex min-w-0 flex-1 -space-x-1.5 overflow-hidden">
+                {x.state.players.map(p => (
+                  <span key={p.id} title={g.people.nameOf(p.id)} className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 border-white text-[9px] font-black text-white ${p.id === turnId && !x.ended ? 'ring-2 ring-[#F97316]' : ''}`}
+                    style={{ background: g.people.colorOf(p.id) }}>{g.people.badgeOf(p.id)}</span>
+                ))}
+              </span>
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-black ${myTurn ? 'bg-[#F97316] text-white' : 'text-[#57534E]'}`}>
+                {x.ended ? '🏆 끝' : myTurn ? '🎲 내 차례!' : `${g.people.nameOf(turnId ?? '')} 차례`}
+              </span>
+              {viewing && <span className="shrink-0 text-[11px] font-bold text-[#1C1917]">▶ 보는 중</span>}
             </button>
           )
         })}
-        {g.canCreate && <button type="button" onClick={() => setPicking(true)} className="rounded-full border border-dashed border-[#D6D3D1] px-3 py-1 text-[12px] font-bold text-[#78716C] hover:bg-[#F5F5F4]">+ 새 판</button>}
+        {g.canCreate && <button type="button" onClick={() => setPicking(true)} className="self-center rounded-full border border-dashed border-[#D6D3D1] px-3 py-1 text-[12px] font-bold text-[#78716C] hover:bg-[#F5F5F4]">+ 새 판 만들기</button>}
       </div>
       <CompanyBoardSummary s={g.state} meId={g.meId ?? ''} people={g.people} onOpen={openBoard} />
       {g.error && <p className="text-center text-[12px] text-red-500">{g.error}</p>}
-      <CompanyBoardModal open={open} onClose={closeBoard} title={g.games.length > 1 ? `판 ${g.games.length - g.games.findIndex(x => x.id === g.gameId)} · ${g.state.players.length}명` : undefined}>
+      <CompanyBoardModal open={open} onClose={closeBoard} title={`판 ${g.games.length - g.games.findIndex(x => x.id === g.gameId)} · ${g.state.players.map(p => g.people.nameOf(p.id)).join(' · ')}`}>
         {/* 다른 판도 내 차례면 알려만 준다(저절로 넘어가지 않음) */}
         {(() => {
           const other = g.games.findIndex(x => x.id !== g.gameId && !x.ended && !!g.meId && canAct(x.state, g.meId))

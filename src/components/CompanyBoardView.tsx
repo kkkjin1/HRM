@@ -25,6 +25,7 @@ export function cellOf(i: number): [number, number] {
 
 const DIE = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅']
 const CELL = 84
+const ROW_H = 46 // 순위표 한 줄 높이(줄이 자리를 옮기는 애니메이션 기준)
 const won = (n: number) => n.toLocaleString('ko-KR')
 // 칸 위험도 3단계 — 걸려도 괜찮음 / 아픔 / 망함
 const TIER = [
@@ -38,7 +39,7 @@ const TIER = [
 type Show = { dice?: [number, number]; card?: { id: string; emoji: string; text: string }; pay?: Pay; say?: string }
 const posOf = (st: BoardState) => Object.fromEntries(st.players.map(p => [p.id, p.pos])) as Record<string, number>
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
-function useFxPlayer(s: BoardState) {
+function useFxPlayer(s: BoardState, meId: string) {
   const [shown, setShown] = useState<Record<string, number>>(() => posOf(s))
   const [show, setShow] = useState<Show>({})
   const [playing, setPlaying] = useState(false)
@@ -89,9 +90,14 @@ function useFxPlayer(s: BoardState) {
     const seq = s.fx?.seq ?? 0
     if (seq > seen.current && s.fx) {
       seen.current = seq
-      queue.current.push(s.fx.ev)
-      if (!running.current) void run()
-      return
+      // 내가 누른 동작의 글 소식(구입·투자 등)은 내 화면에선 건너뛴다 — 1.7초 기다리지 않고 바로 다음 선택(사고 → 투자)
+      // 주사위·걷기·카드·통행료 연출은 그대로, 다른 사람 화면에는 소식도 그대로 보인다
+      const ev = s.fx.by === meId ? s.fx.ev.filter(e => e.k !== 'say') : s.fx.ev
+      if (ev.length) {
+        queue.current.push(ev)
+        if (!running.current) void run()
+        return
+      }
     }
     seen.current = Math.max(seen.current, seq)
     // 새 연출이 없는데 자리가 다르면(연출 없는 이전 판·충돌 뒤 다시 받음) 바로 맞춘다
@@ -112,9 +118,10 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
   onNewGame?: () => void
   busy?: boolean
 }) {
-  const { shown, show, playing } = useFxPlayer(s)
+  const { shown, show, playing } = useFxPlayer(s, meId)
   const recent = lastPay(s)
-  const myTurn = canAct(s, meId) && !busy
+  // 저장 중에도 다음 선택을 바로 누를 수 있다(저장은 useCompanyBoard 가 차례대로 보냄)
+  const myTurn = canAct(s, meId)
   const cur = current(s)
   const me = s.players.find(p => p.id === meId)
   // 굴릴 때 주사위 흔들기
@@ -142,6 +149,8 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
   }, [])
 
   // ── 가운데: 지금 할 일 하나 ──
+  // 순위 = 총자산 많은 순(같으면 원래 순서), 파산은 맨 아래
+  const rankOrder = [...s.players].sort((a, b) => Number(a.out) - Number(b.out) || assets(s, b.id) - assets(s, a.id)).map(p => p.id)
   const here = me ? TILES[me.pos] : null
   const mine = me ? s.owners[me.pos] : undefined
   let center: React.ReactNode
@@ -294,25 +303,26 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
   return (
     <div className="flex flex-col items-center gap-3">
       {s.phase !== 'over' && <EndRule s={s} />}
-      {/* 사람들: 한 줄에 한 명, 자산(현금 + 장소 + 투자) 많은 순 — 큰 숫자 = 자산, 작은 숫자 = 지금 현금 */}
-      <div className="w-full max-w-[588px] overflow-hidden rounded-2xl border border-[#E7E5E4] bg-white">
-        {[...s.players].sort((a, b) => assets(s, b.id) - assets(s, a.id)).map((p, i) => {
+      {/* 사람들: 자산(현금 + 장소 + 투자) 많은 순 실시간 — 순위가 바뀌면 줄이 미끄러지듯 자리를 옮긴다. 위 = 현금, 아래 = 총자산 */}
+      <div className="relative w-full max-w-[588px] overflow-hidden rounded-2xl border border-[#E7E5E4] bg-white" style={{ height: s.players.length * ROW_H }}>
+        {s.players.map(p => {
+          const i = rankOrder.indexOf(p.id)
           const lands = Object.values(s.owners).filter(o => o.id === p.id).length
           const turnNow = p.id === cur.id && s.phase !== 'over'
           const delta = show.pay ? (show.pay.from === p.id ? -show.pay.amount : show.pay.to === p.id ? show.pay.amount : 0) : 0
           return (
-            <div key={p.id} className={`flex items-center gap-2 border-b border-[#F5F5F4] px-3 py-1.5 last:border-b-0 ${p.out ? 'opacity-35' : ''}`}
-              style={{ background: turnNow ? '#FFEDD5' : p.id === meId ? '#FFFBF5' : undefined }}>
+            <div key={p.id} className={`absolute inset-x-0 flex items-center gap-2 border-b border-[#F5F5F4] px-3 transition-[top] duration-500 ease-out ${p.out ? 'opacity-35' : ''}`}
+              style={{ top: i * ROW_H, height: ROW_H, background: turnNow ? '#FFEDD5' : p.id === meId ? '#FFFBF5' : '#FFFFFF' }}>
               <span className="w-5 text-center text-[13px] font-black text-[#A8A29E]">{i + 1}</span>
               <Avatar id={p.id} people={people} size={26} ring={turnNow} />
               <span className="min-w-0 flex-1 truncate text-[14px] font-bold text-[#1C1917]">{people.nameOf(p.id)}{p.id === meId ? ' (나)' : ''}{turnNow ? ' 🎲' : ''}</span>
               {delta !== 0 && <span className={`animate-bounce text-[13px] font-black ${delta > 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>{delta > 0 ? '+' : '−'}{won(Math.abs(delta))}</span>}
-              {p.out ? <span className="w-[86px] text-right text-[15px] font-black text-[#16A34A]">파산</span> : (() => {
+              {p.out ? <span className="w-[96px] text-right text-[15px] font-black text-[#16A34A]">파산</span> : (() => {
                 const a = assetParts(s, p.id)
                 return (
-                  <span className="flex w-[86px] flex-col items-end leading-tight" title={`자산 ${won(a.total)} = 현금 ${won(a.cash)} + 장소 ${won(a.land)} + 투자 ${won(a.inv)}`}>
-                    <span className="text-[15px] font-black text-[#1C1917]">{won(a.total)}</span>
-                    <span className="text-[11px] font-bold text-[#16A34A]">💰{won(a.cash)}</span>
+                  <span className="flex w-[96px] flex-col items-end leading-tight" title={`자산 ${won(a.total)} = 현금 ${won(a.cash)} + 장소 ${won(a.land)} + 투자 ${won(a.inv)}`}>
+                    <span className="text-[15px] font-black text-[#16A34A]">💰{won(a.cash)}</span>
+                    <span className="text-[11px] font-bold text-[#57534E]">총자산 {won(a.total)}</span>
                   </span>
                 )
               })()}

@@ -98,9 +98,17 @@ export function useCompanyBoard() {
     ?? mine.find(r => !r.ended_at)
     ?? mine[0] ?? null
 
+  // 저장은 한 줄로 차례대로(2026-12-01): 사고 바로 투자처럼 저장 중에 다음 동작을 눌러도 기다리지 않게 화면은 먼저 바꾸고,
+  // 저장은 앞 저장이 끝난 뒤 그 응답(새 version)을 바탕으로 다시 계산해 보낸다
+  const chain = useRef<Promise<void>>(Promise.resolve())
+  const confirmed = useRef(new Map<number, Row>()) // 내 저장 응답으로 확정된 최신 행(rowsRef 는 렌더 뒤에야 바뀌므로)
+  const baseOf = (id: number) => {
+    const a = rowsRef.current.find(r => r.id === id), b = confirmed.current.get(id)
+    return b && (!a || b.version >= a.version) ? b : a ?? null
+  }
   const commit = useCallback(async (id: number, make: (s: BoardState) => BoardState) => {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const cur = attempt === 0 ? rowsRef.current.find(r => r.id === id) ?? null : await fetchOne(id, true)
+      const cur = attempt === 0 ? baseOf(id) : await fetchOne(id, true)
       if (!cur || cur.ended_at) return
       const next = make(cur.state)
       if (next === cur.state) return
@@ -108,16 +116,24 @@ export function useCompanyBoard() {
       setBusy(true)
       const { data, error: e } = await createClient().rpc('company_board_commit', { p_id: cur.id, p_version: cur.version, p_state: next, p_over: next.phase === 'over' })
       setBusy(false)
-      if (!e && data) { putRow(data as Row); return }
+      if (!e && data) { confirmed.current.set(id, data as Row); putRow(data as Row); return }
+      confirmed.current.delete(id)
       if (!e?.message?.includes('CONFLICT')) { setError('저장에 실패했어요 — 다시 시도해 주세요'); await fetchOne(id, true); return }
     }
-  }, [fetchOne, putRow])
+  }, [fetchOne, putRow]) // baseOf 는 ref 만 읽는다
 
   const onAct = useCallback((a: Action) => {
     if (!me || !game) return
     setPicked(game.id) // 굴린 판에 머문다 — 안 고정하면 내 차례가 끝나는 순간 "내 차례인 다른 판"으로 화면이 바뀐다
-    void commit(game.id, s => act(s, me.id, a, now(), nameOf))
-  }, [me, game, commit, nameOf])
+    // 화면은 지금 보이는 값에서 바로(저장 중이어도) — 같은 동작을 두 번 눌러도 act 가 단계·차례를 확인해 무시한다
+    const shownRow = rowsRef.current.find(r => r.id === game.id)
+    if (shownRow && !shownRow.ended_at) {
+      const opt = act(shownRow.state, me.id, a, now(), nameOf)
+      if (opt !== shownRow.state) { const r = { ...shownRow, state: opt, local: true }; rowsRef.current = rowsRef.current.map(x => (x.id === r.id ? r : x)); putRow(r, true) }
+    }
+    const id = game.id
+    chain.current = chain.current.then(() => commit(id, s => act(s, me.id, a, now(), nameOf))).catch(() => {})
+  }, [me, game, commit, nameOf, putRow])
 
   // 고른 멤버로 새 판(나는 꼭 포함)
   const newGame = useCallback(async (ids: string[], laps: number) => {
