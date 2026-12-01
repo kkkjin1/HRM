@@ -25,8 +25,8 @@ type Float = { id: number; text: string }
 // 집에 들어가 쉴 때 강아지 x — 집(오른쪽 끝에서 4px) 가운데에 맞춘다
 // 하늘 꾸미기 자리(조각 순서대로 나타남)
 const RAINBOW = ['#F87171', '#FB923C', '#FACC15', '#4ADE80', '#38BDF8', '#3B82F6', '#F9A8D4'] // 보라 대신 분홍
-const STARS = [{ left: '30%', top: 10, size: 12 }, { left: '44%', top: 26, size: 9 }, { left: '52%', top: 8, size: 13 }, { left: '66%', top: 22, size: 10 }, { left: '38%', top: 40, size: 8 }]
-const BALLOONS = [{ left: '26%', top: 30, hue: 0 }, { left: '40%', top: 14, hue: 120 }, { left: '56%', top: 34, hue: 200 }, { left: '70%', top: 12, hue: 40 }]
+const STARS = [{ left: 34, top: 10, size: 12 }, { left: 52, top: 30, size: 9 }, { left: 64, top: 8, size: 13 }, { left: 82, top: 24, size: 10 }, { left: 44, top: 44, size: 8 }]
+const BALLOONS = [{ left: 30, top: 34, hue: 0 }, { left: 48, top: 14, hue: 120 }, { left: 66, top: 40, hue: 200 }, { left: 80, top: 16, hue: 40 }]
 // 🏡 풍경 단계 — 집이 좋을수록 하늘·땅 색이 깊어지고, 같은 잔디·꽃도 더 좋은 것으로 보인다
 const blades = (c: string) => `repeating-linear-gradient(100deg, transparent 0 7px, ${c} 7px 9px)`
 const SCENE = [
@@ -82,7 +82,7 @@ function useWander(boxRef: React.RefObject<HTMLDivElement | null>, dogW: number,
     function step() {
       timer = null
       if (!alive || document.hidden || !visible) return // 안 보이면 다음 행동을 정하지 않는다(멈춤)
-      const W = Math.max(0, box!.clientWidth - dogW)
+      const W = Math.max(0, box!.clientWidth - dogW - (hasHouse ? houseW + 8 : 0)) // 평소엔 집 왼쪽 마당에서만
       const s = posRef.current
       const r = Math.random()
       if (restNext) {
@@ -226,9 +226,6 @@ function Live({ s, nameOf, memberIds, isLead, onWalk, onRoom, onShop, onMeet }: 
   const ownedSet = new Set<ShopKey>(s.items.map(i => i.item))
   // 집은 제일 비싼 것 하나 — 강아지보다 크게(너비 1.45배)
   const house = [...SHOP].reverse().find(x => x.house && ownedSet.has(x.key))
-  const houseW = house ? Math.round(dogW * 1.45) : 0
-  const houseH = Math.round(houseW * HOUSE_RATIO)
-  const w = useWander(boxRef, dogW, sleeping || grumpy || pet.status === 'runaway' || !!trick || !!playing, houseW)
   const [boxW, setBoxW] = useState(0)
   useEffect(() => {
     const el = boxRef.current
@@ -237,6 +234,15 @@ function Live({ s, nameOf, memberIds, isLead, onWalk, onRoom, onShop, onMeet }: 
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
+  // 집 크기는 마당 폭에 맞춘다 — 꽃·잔디·장난감 자리(집 왼쪽)를 최소 200px 남기고, 최대 강아지 × 1.45
+  const houseW = house ? Math.round(Math.min(dogW * 1.45, boxW ? Math.max(118, boxW - 8 - 200) : dogW * 1.45)) : 0
+  const houseH = Math.round(houseW * HOUSE_RATIO)
+  // 집 안에 들어가면 문(집 너비의 53%) 크기에 맞게 강아지를 줄인다
+  const inScale = houseW ? Math.min(0.9, (houseW * 0.533 * 1.45) / dogW) : 0.9
+  // 마당 자리(집 왼쪽) 기준 위치 — 꽃·잔디·장난감·하늘이 집에 가리지 않게
+  const free = house ? `(100% - ${houseW + 8}px)` : '100%'
+  const at = (pct: number, px = 0) => `calc(${free} * ${pct / 100}${px ? ` ${px < 0 ? '-' : '+'} ${Math.abs(px)}px` : ''})`
+  const w = useWander(boxRef, dogW, sleeping || grumpy || pet.status === 'runaway' || !!trick || !!playing, houseW)
   const open = openMealSlot(s)
   const fedNow = !!open && open.feeders.includes(s.me)
   const tricks = useMemo(() => learnedTricks(s.train_total), [s.train_total])
@@ -496,45 +502,45 @@ function Live({ s, nameOf, memberIds, isLead, onWalk, onRoom, onShop, onMeet }: 
         ))}
         {/* 잔디: 8칸 중 모인 만큼 왼쪽부터 깔린다 */}
         {Array.from({ length: grassN }, (_, i) => (
-          <div key={`g${i}`} {...signProps('grass', giftText(donorIds('grass'), '잔디'), {})} className="absolute bottom-0" style={{ cursor: 'pointer', left: `${i * 12.5}%`, width: '12.6%', height: 48, background: look.grass(sleeping) }} aria-hidden />
+          <div key={`g${i}`} {...signProps('grass', giftText(donorIds('grass'), '잔디'), {})} className="absolute bottom-0" style={{ cursor: 'pointer', left: at(i * 12.5), width: at(12.6), height: 48, background: look.grass(sleeping) }} aria-hidden />
         ))}
-        {treeLook && <span {...signProps('tree', giftText(donorIds('tree'), '나무'), { left: '2%', bottom: 34 + treeLook.size })} className="absolute leading-none transition-all duration-700" style={{ cursor: 'pointer', left: '4%', bottom: 30, fontSize: treeLook.size }}>{treeLook.icon}</span>}
+        {treeLook && <span {...signProps('tree', giftText(donorIds('tree'), '나무'), { left: at(2), bottom: 34 + treeLook.size })} className="absolute leading-none transition-all duration-700" style={{ cursor: 'pointer', left: at(4), bottom: 30, fontSize: treeLook.size }}>{treeLook.icon}</span>}
         {/* 울타리: 5칸 */}
         {Array.from({ length: fenceN }, (_, i) => (
-          <div key={`f${i}`} {...signProps('fence', giftText(donorIds('fence'), '울타리'), {})} className="absolute" style={{ cursor: 'pointer', left: `${i * 20}%`, width: '20.2%', bottom: 40, height: 22, background: 'linear-gradient(#B98A55, #B98A55) 0 6px / 100% 3px no-repeat, linear-gradient(#B98A55, #B98A55) 0 14px / 100% 3px no-repeat, repeating-linear-gradient(90deg, #C99A63 0 6px, transparent 6px 22px)' }} aria-hidden />
+          <div key={`f${i}`} {...signProps('fence', giftText(donorIds('fence'), '울타리'), {})} className="absolute" style={{ cursor: 'pointer', left: at(i * 20), width: at(20.2), bottom: 40, height: 22, background: 'linear-gradient(#B98A55, #B98A55) 0 6px / 100% 3px no-repeat, linear-gradient(#B98A55, #B98A55) 0 14px / 100% 3px no-repeat, repeating-linear-gradient(90deg, #C99A63 0 6px, transparent 6px 22px)' }} aria-hidden />
         ))}
         {/* 꽃: 6송이 */}
         {look.flowers.slice(0, flowerN).map((f, i) => (
-          <span key={`fl${i}`} {...signProps(`fl${i}`, flowerOwners[i] ? `${nameOf(flowerOwners[i])}님 꽃 ${f}` : null, i < 3 ? { left: `calc(${12 + i * 14}% - 6px)`, bottom: 46 + (i % 2) * 6 } : { right: `calc(${88 - i * 14}% - 18px)`, bottom: 46 + (i % 2) * 6 })}
-            className="absolute leading-none" style={{ cursor: 'pointer', left: `${12 + i * 14}%`, bottom: 30 + (i % 2) * 6, fontSize: look.flowerSize, filter: tier >= 3 ? 'drop-shadow(0 1px 1px rgba(0,0,0,.18))' : undefined }}>{f}</span>
+          <span key={`fl${i}`} {...signProps(`fl${i}`, flowerOwners[i] ? `${nameOf(flowerOwners[i])}님 꽃 ${f}` : null, { left: at(12 + i * 14, -6), bottom: 46 + (i % 2) * 6 })}
+            className="absolute leading-none" style={{ cursor: 'pointer', left: at(12 + i * 14), bottom: 30 + (i % 2) * 6, fontSize: look.flowerSize, filter: tier >= 3 ? 'drop-shadow(0 1px 1px rgba(0,0,0,.18))' : undefined }}>{f}</span>
         ))}
         {/* ☁️ 하늘 꾸미기 — 무지개(띠 하나씩) · 별(밤엔 반짝) · 풍선(둥실) · 해님(밤엔 달) */}
         {rainbowN > 0 && (
-          <svg {...signProps('sky_rainbow', giftText(donorIds('sky_rainbow'), '무지개'), { left: '6%', top: 70 })} className="absolute" style={{ cursor: 'pointer', left: '6%', top: 8, opacity: sleeping ? 0.3 : 0.6 }} width={170} height={86} viewBox="0 0 170 86">
+          <svg {...signProps('sky_rainbow', giftText(donorIds('sky_rainbow'), '무지개'), { left: at(6), top: 70 })} className="absolute" style={{ cursor: 'pointer', left: at(6), top: 8, opacity: sleeping ? 0.3 : 0.6 }} width={170} height={86} viewBox="0 0 170 86">
             {RAINBOW.slice(0, rainbowN).map((col, i) => <path key={i} d={`M${8 + i * 6} 86 A${77 - i * 6} ${77 - i * 6} 0 0 1 ${162 - i * 6} 86`} fill="none" stroke={col} strokeWidth={6} />)}
           </svg>
         )}
         {STARS.slice(0, starN).map((p, i) => (
-          <span key={`st${i}`} {...signProps('sky_stars', giftText(donorIds('sky_stars'), '별'), { left: p.left, top: p.top + 18 })}
-            className="pet-twinkle absolute leading-none" style={{ cursor: 'pointer', left: p.left, top: p.top, fontSize: p.size, opacity: sleeping ? 1 : 0.45, animationDelay: `${i * 0.4}s` }}>⭐</span>
+          <span key={`st${i}`} {...signProps('sky_stars', giftText(donorIds('sky_stars'), '별'), { left: at(p.left), top: p.top + 18 })}
+            className="pet-twinkle absolute leading-none" style={{ cursor: 'pointer', left: at(p.left), top: p.top, fontSize: p.size, opacity: sleeping ? 1 : 0.45, animationDelay: `${i * 0.4}s` }}>⭐</span>
         ))}
         {BALLOONS.slice(0, balloonN).map((b, i) => (
-          <span key={`bl${i}`} {...signProps('sky_balloon', giftText(donorIds('sky_balloon'), '풍선'), { left: b.left, top: b.top + 30 })}
-            className="pet-sky-bob absolute leading-none" style={{ cursor: 'pointer', left: b.left, top: b.top, fontSize: 22, filter: `hue-rotate(${b.hue}deg)`, animationDelay: `${i * 0.7}s` }}>🎈</span>
+          <span key={`bl${i}`} {...signProps('sky_balloon', giftText(donorIds('sky_balloon'), '풍선'), { left: at(b.left), top: b.top + 30 })}
+            className="pet-sky-bob absolute leading-none" style={{ cursor: 'pointer', left: at(b.left), top: b.top, fontSize: 22, filter: `hue-rotate(${b.hue}deg)`, animationDelay: `${i * 0.7}s` }}>🎈</span>
         ))}
         {sunN > 0 && (
-          <span {...signProps('sky_sun', giftText(donorIds('sky_sun'), '해님'), { right: 8, top: 18 + sunN * 9 })}
-            className="absolute leading-none transition-all duration-700" style={{ cursor: 'pointer', right: 44, top: 6, fontSize: 16 + sunN * 8 }}>{sleeping ? '🌕' : '☀️'}</span>
+          <span {...signProps('sky_sun', giftText(donorIds('sky_sun'), '해님'), { left: at(100, -70), top: 18 + sunN * 9 })}
+            className="absolute leading-none transition-all duration-700" style={{ cursor: 'pointer', left: at(100, -(28 + sunN * 8)), top: 6, fontSize: 16 + sunN * 8 }}>{sleeping ? '🌕' : '☀️'}</span>
         )}
-        <span className="absolute left-[18%] top-3 text-[20px] opacity-60" aria-hidden>☁️</span>
+        <span className="absolute top-3 text-[20px] opacity-60" style={{ left: at(18) }} aria-hidden>☁️</span>
         {/* 📣 팀장 소집: 소집 중이면 모두에게 띠, 아니면 팀장에게만 소집 버튼 */}
         {summonOn ? (
           <button onClick={onMeet} className="absolute left-1/2 -translate-x-1/2 top-2 z-40 animate-bounce whitespace-nowrap rounded-full bg-[#F0A24A] px-3 py-1 text-[12px] font-bold text-white shadow-md">📣 {s.summon?.by ? nameOf(s.summon.by) : '팀장'}님 소집! {hhmm(s.summon!.until)}까지 · 🐾 만나러 가기</button>
         ) : isLead && pet.status === 'active' && (
           <button onClick={() => void summon()} disabled={!!busy} title="3분 동안 모두 하루 1번과 상관없이 만나러 올 수 있어요" className="absolute left-2 z-30 rounded-full border border-[#E8E8E4] bg-white/90 px-2.5 py-1 text-[11.5px] font-semibold text-[#8A5A1C] hover:bg-white disabled:opacity-40" style={{ top: sleeping || woken ? 34 : 8 }}>📣 소집</button>
         )}
-        <span className="absolute left-[58%] top-7 text-[14px] opacity-40" aria-hidden>☁️</span>
-        {sleeping && !(sunN > 0 && s.workday) && <span className="absolute right-3 top-2 text-[18px]" aria-hidden>{s.workday ? '🌙' : '🏖'}</span>}
+        <span className="absolute top-7 text-[14px] opacity-40" style={{ left: at(58) }} aria-hidden>☁️</span>
+        {sleeping && !(sunN > 0 && s.workday) && <span className="absolute top-2 text-[18px]" style={{ left: at(100, -30) }} aria-hidden>{s.workday ? '🌙' : '🏖'}</span>}
         {sleeping && (
           <button onClick={wake} disabled={!!busy || (s.mine.wake ?? 0) >= 3} title="깨우면 짜증 내요 — 내 애정도 -3, 10분 동안 깨어 있음 (하루 3번)"
             className="absolute left-2 top-2 z-30 text-[11.5px] font-semibold px-2.5 py-1 rounded-full bg-white/90 border border-[#E8E8E4] text-[#6B5B3E] hover:bg-white disabled:opacity-40">⏰ 깨우기 <span className="text-[#E0605A]">-3❤</span></button>
@@ -545,18 +551,18 @@ function Live({ s, nameOf, memberIds, isLead, onWalk, onRoom, onShop, onMeet }: 
         {house && <div {...signProps('house', giftText(donorIds(house.key), house.label), { right: 4, bottom: houseH + 8 })} className="absolute bottom-1 z-20" style={{ right: 4, cursor: 'pointer' }}><PetHouse kind={house.key as HouseKind} layer="front" width={houseW} night={sleeping} /></div>}
         {resting && !loafing && <span className="pet-zzz absolute z-30 text-[18px]" style={{ right: 4 + houseW / 2 - 6, bottom: Math.round(houseH * 0.6) }} aria-hidden>💤</span>}
         {toys.filter(t => t.key !== playing?.toy).map((t, i) => (
-          <span key={t.key} {...signProps(`toy-${t.key}`, giftText(donorIds(t.key), t.label), { left: `calc(${30 + i * 9}% - 8px)`, bottom: 26 })}
-            className="absolute text-[16px] leading-none" style={{ cursor: 'pointer', left: `${30 + i * 9}%`, bottom: 6 }}>{t.icon}</span>
+          <span key={t.key} {...signProps(`toy-${t.key}`, giftText(donorIds(t.key), t.label), { left: at(30 + i * 12, -8), bottom: 26 })}
+            className="absolute text-[16px] leading-none" style={{ cursor: 'pointer', left: at(30 + i * 12), bottom: 6 }}>{t.icon}</span>
         ))}
         {sign && <Sign className="z-40 pointer-events-none" style={sign.style.left === undefined && sign.style.right === undefined ? { left: '50%', bottom: 52, transform: 'translateX(-50%)' } : sign.style}>🪧 {sign.text}</Sign>}
         <button onClick={feed} disabled={!open || fedNow || !!busy} title={open ? (fedNow ? '이번 끼니는 줬어요' : '한 숟갈 주기') : '밥 시간이 아니에요'}
           className={`absolute text-[24px] leading-none transition-transform ${open && !fedNow ? 'hover:scale-110 animate-bounce' : 'opacity-60'}`} style={{ left: 10, bottom: 8 }}>🥣</button>
         {s.poops.map((p, i) => (
           <button key={p.key} onClick={() => run('poop', p.key, 'happy', 'jump', () => '깨끗해졌어요 ✨')} disabled={!!busy} title="똥 치우기"
-            className="absolute z-10 text-[22px] leading-none hover:scale-125 transition-transform cursor-pointer" style={{ left: `${58 + i * 14}%`, bottom: 10 }}>💩</button>
+            className="absolute z-10 text-[22px] leading-none hover:scale-125 transition-transform cursor-pointer" style={{ left: at(62 + i * 14), bottom: 10 }}>💩</button>
         ))}
         <div className="absolute bottom-1 left-0 will-change-transform pointer-events-none" style={{ width: dogW, transform: `translateX(${dogX}px)`, transition: `transform ${w.ms}ms linear` }}>
-          <div className={`relative ${inHouse ? 'pet-breathe' : ''}`} style={{ transform: `scaleX(${inHouse ? 1 : w.dir})${inHouse ? ' scale(.9)' : ''}`, transformOrigin: '50% 100%', transition: 'transform .2s' }}>
+          <div className={`relative ${inHouse ? 'pet-breathe' : ''}`} style={{ transform: `scaleX(${inHouse ? 1 : w.dir})${inHouse ? ` scale(${inScale.toFixed(3)})` : ''}`, transformOrigin: '50% 100%', transition: 'transform .2s' }}>
             <div className={playing?.fx.dogCls ?? trickInfo?.cls}>
               <PetDog breed="shiba" age={age} mood={playing ? 'happy' : mood} pose={pose} outfit={outfit} />
             </div>
