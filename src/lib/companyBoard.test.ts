@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CARDS, LAPS, NIGHT, N_TILES, SALARY, START_CASH, TILES, TRIP, act, assets, autoAct, canAct, current, isStale, newBoard, tollOf, workMsBetween, type BoardState } from './companyBoard'
+import { CARDS, LAPS, NIGHT, N_TILES, SALARY, START_CASH, TILES, TRIP, act, assets, autoAct, canAct, current, isStale, newBoard, payHistory, tollOf, tollStats, workMsBetween, type BoardState } from './companyBoard'
 
 const T0 = Date.UTC(2026, 11, 1, 1, 0) // 2026-12-01(화) 10:00 KST
 const ids = ['a', 'b', 'c']
@@ -125,5 +125,30 @@ describe('회사 한 바퀴', () => {
     s = autoAct(s, later, () => 0.5)
     expect(current(s).id).toBe('b')
     expect(s.log[s.log.length - 1].text).toContain('자동')
+  })
+})
+
+describe('회사 한 바퀴 · 통행료 기록', () => {
+  it('누가 누구에게 얼마 — pays에 쌓이고 사람별·짝별 합계가 맞다', () => {
+    let s = newBoard(ids, T0)
+    s = roll(s, 2); s = act(s, 'a', { kind: 'buy' }, T0); s = act(s, 'a', { kind: 'pass' }, T0) // a 탕비실
+    s = roll(s, 2) // b → a
+    s = roll(s, 2) // c → a
+    const fee = tollOf(120, 0, false)
+    expect(s.pays?.map(p => `${p.from}>${p.to}:${p.amount}`)).toEqual([`b>a:${fee}`, `c>a:${fee}`])
+    const st = tollStats(s)
+    expect(st.by.a).toEqual({ paid: 0, got: fee * 2 })
+    expect(st.by.b).toEqual({ paid: fee, got: 0 })
+    expect(st.pairs).toHaveLength(2)
+  })
+  it('pays가 없던 이전 판은 로그에 남은 통행료부터 이어 붙이고, 중복되지 않는다', () => {
+    let s = newBoard(ids, T0)
+    s = roll(s, 2); s = act(s, 'a', { kind: 'buy' }, T0); s = act(s, 'a', { kind: 'pass' }, T0)
+    s = roll(s, 2) // b → a
+    delete s.pays // 이전 판 흉내
+    expect(payHistory(s)).toHaveLength(1)
+    s = roll(s, 2) // c → a
+    expect(s.pays).toHaveLength(2)
+    expect(payHistory(s).map(p => p.from)).toEqual(['b', 'c'])
   })
 })

@@ -7,7 +7,7 @@
 // 규칙·상태는 lib/companyBoard.ts.
 
 import { useEffect, useRef, useState } from 'react'
-import { INVEST_STEPS, LAPS, MAX_LEVEL, N_TILES, TILES, TRIP, assets, canAct, current, feeAt, investRoom, lastPay, monopoly, tierOf, tollOf, GROUP_COLORS, type Action, type BoardState, type LogLine } from '@/lib/companyBoard'
+import { INVEST_STEPS, LAPS, MAX_LEVEL, N_TILES, TILES, TRIP, assets, canAct, current, feeAt, investRoom, lastPay, monopoly, payHistory, tierOf, tollOf, tollStats, GROUP_COLORS, type Action, type BoardState, type LogLine } from '@/lib/companyBoard'
 
 export type BoardPeople = { nameOf: (id: string) => string; colorOf: (id: string) => string }
 
@@ -324,6 +324,7 @@ export default function CompanyBoardView({ s, meId, people, onAct, onNewGame, bu
         })}
       </div>
       {recent?.pay && <PayCard line={recent} people={people} />}
+      <TollHistory s={s} people={people} meId={meId} />
       <div className="flex gap-1.5">
         {TIER.map(t => <span key={t.label} className="rounded-full px-2.5 py-0.5 text-[12px] font-bold" style={{ background: t.bg, color: t.ink }}>{t.label}</span>)}
       </div>
@@ -352,6 +353,54 @@ function PayCard({ line, people, big }: { line: LogLine; people: BoardPeople; bi
         <span className="flex flex-col items-center gap-1"><Avatar id={p.to} people={people} size={av} />{big && <b className="text-[15px] text-[#1C1917]">{people.nameOf(p.to)}</b>}</span>
       </div>
       {!big && <span className="text-[12px] font-bold text-[#78716C]">{t.emoji} {t.name}</span>}
+    </div>
+  )
+}
+
+// 통행료 기록 — 누가 누구한테 걸렸는지. 접어 두고 "💸 통행료 기록 N건"을 누르면 펼침
+function TollHistory({ s, people, meId }: { s: BoardState; people: BoardPeople; meId: string }) {
+  const [open, setOpen] = useState(false)
+  const list = payHistory(s)
+  if (!list.length) return null
+  const { by, pairs } = tollStats(s)
+  const recent = [...list].reverse().slice(0, 30)
+  const mine = by[meId]
+  return (
+    <div className="w-full max-w-[588px] rounded-2xl border border-[#E7E5E4] bg-white">
+      <button type="button" onClick={() => setOpen(o => !o)} className="flex w-full items-center gap-2 px-3 py-2 text-left">
+        <span className="text-[14px] font-black text-[#1C1917]">💸 통행료 기록 {list.length}건</span>
+        {mine && <span className="text-[12px] font-bold text-[#78716C]">나: 냄 <b className="text-[#DC2626]">{won(mine.paid)}</b> · 받음 <b className="text-[#16A34A]">{won(mine.got)}</b></span>}
+        <span className="ml-auto text-[12px] text-[#A8A29E]">{open ? '접기 ▲' : '펼치기 ▼'}</span>
+      </button>
+      {open && (
+        <div className="border-t border-[#F5F5F4] px-3 pb-3 pt-2">
+          <p className="mb-1 text-[12px] font-black text-[#78716C]">누가 누구한테 (합계)</p>
+          <div className="mb-3 flex flex-col gap-1">
+            {pairs.map(x => (
+              <div key={x.from + x.to} className="flex items-center gap-1.5 text-[13px]">
+                <Avatar id={x.from} people={people} size={22} />
+                <b className="text-[#1C1917]">{people.nameOf(x.from)}</b>
+                <span className="text-[#A8A29E]">→</span>
+                <Avatar id={x.to} people={people} size={22} />
+                <b className="text-[#1C1917]">{people.nameOf(x.to)}</b>
+                <span className="ml-auto font-black text-[#DC2626]">💰{won(x.amount)}</span>
+                <span className="w-[34px] text-right text-[12px] font-bold text-[#78716C]">{x.n}번</span>
+              </div>
+            ))}
+          </div>
+          <p className="mb-1 text-[12px] font-black text-[#78716C]">최근 순서</p>
+          <div className="flex flex-col gap-0.5">
+            {recent.map((p, i) => (
+              <div key={i} className="flex items-center gap-1.5 text-[12.5px] text-[#44403C]">
+                <span className="w-[30px] text-[11px] text-[#A8A29E]">{p.t ? new Date(p.t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric' }).replace(/\s/g, '') : ''}</span>
+                <b>{people.nameOf(p.from)}</b><span className="text-[#A8A29E]">→</span><b>{people.nameOf(p.to)}</b>
+                <span className="text-[#78716C]">{TILES[p.tile]?.emoji} {TILES[p.tile]?.name}</span>
+                <span className="ml-auto font-black text-[#DC2626]">💰{won(p.amount)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -406,7 +455,7 @@ export function CompanyBoardSummary({ s, meId, people, onOpen }: { s: BoardState
 }
 
 // 판 모달 — Esc·바깥 클릭·✕로 닫기
-export function CompanyBoardModal({ open, onClose, children }: { open: boolean; onClose: () => void; children: React.ReactNode }) {
+export function CompanyBoardModal({ open, onClose, children, title }: { open: boolean; onClose: () => void; children: React.ReactNode; title?: string }) {
   useEffect(() => {
     if (!open) return
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
@@ -418,7 +467,7 @@ export function CompanyBoardModal({ open, onClose, children }: { open: boolean; 
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-3" onMouseDown={onClose}>
       <div className="relative max-h-full w-full max-w-[640px] overflow-auto rounded-3xl bg-[#FAFAF9] p-4 shadow-2xl" onMouseDown={e => e.stopPropagation()}>
         <button type="button" onClick={onClose} className="absolute right-3 top-3 z-20 h-9 w-9 rounded-full bg-white text-[18px] text-[#57534E] shadow hover:bg-[#F5F5F4]">✕</button>
-        <p className="mb-2 text-center text-[17px] font-black text-[#1C1917]">🎲 회사 한 바퀴</p>
+        <p className="mb-2 text-center text-[17px] font-black text-[#1C1917]">🎲 회사 한 바퀴{title && <span className="ml-1.5 text-[13px] font-bold text-[#78716C]">{title}</span>}</p>
         {children}
       </div>
     </div>

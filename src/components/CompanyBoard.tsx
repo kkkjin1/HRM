@@ -11,6 +11,9 @@ export default function CompanyBoard() {
   const g = useCompanyBoard()
   const [open, setOpen] = useState(false)
   const [picking, setPicking] = useState(false)
+  // 모달을 연 동안엔 그 판에 고정, 닫으면 다시 "내 차례인 판 먼저"
+  const openBoard = () => { g.pick(g.gameId); setOpen(true) }
+  const closeBoard = () => { setOpen(false); g.pick(null) }
   if (!g.loaded) return <div className="h-[220px] w-full rounded-xl bg-[#F4F4F1]" />
 
   const picker = picking && g.meId && (
@@ -48,10 +51,19 @@ export default function CompanyBoard() {
         })}
         {g.canCreate && <button type="button" onClick={() => setPicking(true)} className="rounded-full border border-dashed border-[#D6D3D1] px-3 py-1 text-[12px] font-bold text-[#78716C] hover:bg-[#F5F5F4]">+ 새 판</button>}
       </div>
-      <CompanyBoardSummary s={g.state} meId={g.meId ?? ''} people={g.people} onOpen={() => setOpen(true)} />
+      <CompanyBoardSummary s={g.state} meId={g.meId ?? ''} people={g.people} onOpen={openBoard} />
       {g.error && <p className="text-center text-[12px] text-red-500">{g.error}</p>}
-      <CompanyBoardModal open={open} onClose={() => setOpen(false)}>
-        <CompanyBoardView s={g.state} meId={g.meId ?? ''} people={g.people} onAct={g.onAct} busy={g.busy}
+      <CompanyBoardModal open={open} onClose={closeBoard} title={g.games.length > 1 ? `판 ${g.games.length - g.games.findIndex(x => x.id === g.gameId)} · ${g.state.players.length}명` : undefined}>
+        {/* 다른 판도 내 차례면 알려만 준다(저절로 넘어가지 않음) */}
+        {(() => {
+          const other = g.games.findIndex(x => x.id !== g.gameId && !x.ended && !!g.meId && canAct(x.state, g.meId))
+          return other >= 0 && (
+            <div className="mb-2 flex justify-center">
+              <button type="button" onClick={() => g.pick(g.games[other].id)} className="rounded-full bg-[#FFEDD5] px-3 py-1 text-[12px] font-bold text-[#C2410C] hover:bg-[#FED7AA]">🎲 판 {g.games.length - other}도 내 차례예요 → 가기</button>
+            </div>
+          )
+        })()}
+        <CompanyBoardView key={g.gameId} s={g.state} meId={g.meId ?? ''} people={g.people} onAct={g.onAct} busy={g.busy}
           onNewGame={g.ended && g.canCreate ? () => { setOpen(false); setPicking(true) } : undefined} />
       </CompanyBoardModal>
     </div>

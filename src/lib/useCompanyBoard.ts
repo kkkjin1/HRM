@@ -13,7 +13,9 @@ import { displayName } from '@/lib/members'
 import { getServerOffset } from '@/lib/serverClock'
 import { act, autoAct, canAct, isStale, newBoard, type Action, type BoardState } from '@/lib/companyBoard'
 
-type Row = { id: number; state: BoardState; version: number; ended_at: string | null }
+type Row = { id: number; state: BoardState; version: number; ended_at: string | null; local?: boolean } // local = 내가 화면에 먼저 반영한 값(저장 응답 전)
+// 서버에서 온 값이 지금 화면 값을 덮어도 되는지 — 더 옛 버전, 또는 내가 먼저 반영한 값과 같은 버전(= 반영 전 상태)이면 안 덮는다
+const keepCur = (cur: Row | undefined, r: Row) => !!cur && (cur.version > r.version || (!!cur.local && !r.local && cur.version >= r.version))
 const PALETTE = ['#3B82F6', '#EF4444', '#10B981', '#F59E0B', '#EC4899', '#14B8A6', '#F97316', '#64748B']
 export const MAX_ACTIVE_GAMES = 5
 const RECENT_MS = 7 * 86400_000
@@ -36,10 +38,10 @@ export function useCompanyBoard() {
   const nameOf = useCallback((id: string) => displayName(members.find(m => m.id === id)) || '?', [members])
   const colorOf = useCallback((id: string) => PALETTE[(members.find(m => m.id === id)?.color_key ?? 0) % PALETTE.length], [members])
 
-  const putRow = useCallback((r: Row) => {
+  const putRow = useCallback((r: Row, force = false) => {
     setRows(list => {
       const cur = list.find(x => x.id === r.id)
-      if (cur && cur.version > r.version) return list
+      if (!force && keepCur(cur, r)) return list
       const next = cur ? list.map(x => (x.id === r.id ? r : x)) : [r, ...list]
       return next.sort((a, b) => b.id - a.id)
     })
@@ -52,13 +54,14 @@ export function useCompanyBoard() {
     if (e) { setError('판을 불러오지 못했어요'); setLoaded(true); return [] as Row[] }
     setError(null)
     const list = (data as Row[] | null) ?? []
-    setRows(list)
+    // 받는 사이 저장 응답·실시간이 먼저 왔으면 그 값을 지킨다(옛 목록이 최신 화면을 덮지 않게)
+    setRows(prev => list.map(r => { const cur = prev.find(x => x.id === r.id); return keepCur(cur, r) ? cur! : r }))
     setLoaded(true)
     return list
   }, [])
-  const fetchOne = useCallback(async (id: number) => {
+  const fetchOne = useCallback(async (id: number, force = false) => {
     const { data } = await createClient().from('company_board_games').select(COLS).eq('id', id).maybeSingle()
-    if (data) putRow(data as Row)
+    if (data) putRow(data as Row, force)
     return (data as Row | null) ?? null
   }, [putRow])
 
@@ -88,21 +91,22 @@ export function useCompanyBoard() {
 
   const commit = useCallback(async (id: number, make: (s: BoardState) => BoardState) => {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const cur = attempt === 0 ? rowsRef.current.find(r => r.id === id) ?? null : await fetchOne(id)
+      const cur = attempt === 0 ? rowsRef.current.find(r => r.id === id) ?? null : await fetchOne(id, true)
       if (!cur || cur.ended_at) return
       const next = make(cur.state)
       if (next === cur.state) return
-      putRow({ ...cur, state: next }) // 화면 먼저(같은 version이라 서버 값이 오면 덮인다)
+      putRow({ ...cur, state: next, local: true }) // 화면 먼저 — 저장 응답(version+1)이 오면 덮인다
       setBusy(true)
       const { data, error: e } = await createClient().rpc('company_board_commit', { p_id: cur.id, p_version: cur.version, p_state: next, p_over: next.phase === 'over' })
       setBusy(false)
       if (!e && data) { putRow(data as Row); return }
-      if (!e?.message?.includes('CONFLICT')) { setError('저장에 실패했어요 — 다시 시도해 주세요'); await fetchOne(id); return }
+      if (!e?.message?.includes('CONFLICT')) { setError('저장에 실패했어요 — 다시 시도해 주세요'); await fetchOne(id, true); return }
     }
   }, [fetchOne, putRow])
 
   const onAct = useCallback((a: Action) => {
     if (!me || !game) return
+    setPicked(game.id) // 굴린 판에 머문다 — 안 고정하면 내 차례가 끝나는 순간 "내 차례인 다른 판"으로 화면이 바뀐다
     void commit(game.id, s => act(s, me.id, a, now(), nameOf))
   }, [me, game, commit, nameOf])
 

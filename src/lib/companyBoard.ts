@@ -63,12 +63,27 @@ export function feeAt(s: BoardState, i: number) {
 // 칸 위험도 3단계 — 땅 값 구간(0 약함 100~200 · 1 중간 220~320 · 2 위험 340~400)과 지금 통행료(<100 · <250 · 그 이상) 중 높은 쪽
 export const tierOf = (price: number, fee = 0) => Math.max(price <= 200 ? 0 : price <= 320 ? 1 : 2, fee < 100 ? 0 : fee < 250 ? 1 : 2)
 export const lastPay = (s: BoardState) => { for (let i = s.log.length - 1; i >= 0; i--) if (s.log[i].pay) return s.log[i]; return null }
+// 통행료 기록(오래된 → 최근). pays가 없는 이전 판은 로그에 남은 것만
+export const payHistory = (s: BoardState): Pay[] => s.pays ?? s.log.filter(l => l.pay).map(l => ({ ...l.pay!, t: l.t }))
+// 사람별 통행료 합계(낸 돈·받은 돈) + 누가 누구에게 몇 번
+export function tollStats(s: BoardState) {
+  const by: Record<string, { paid: number; got: number }> = {}
+  const pair: Record<string, { from: string; to: string; n: number; amount: number }> = {}
+  for (const p of payHistory(s)) {
+    ;(by[p.from] ??= { paid: 0, got: 0 }).paid += p.amount
+    ;(by[p.to] ??= { paid: 0, got: 0 }).got += p.amount
+    const k = p.from + '>' + p.to
+    const x = (pair[k] ??= { from: p.from, to: p.to, n: 0, amount: 0 })
+    x.n += 1; x.amount += p.amount
+  }
+  return { by, pairs: Object.values(pair).sort((a, b) => b.amount - a.amount) }
+}
 export const upgradeCost = (price: number) => Math.round(price * 0.5 / 10) * 10
 
 export type BPlayer = { id: string; pos: number; cash: number; laps: number; skip: number; out: boolean; pass: number } // pass = 통행료 면제권 수
 export type Owner = { id: string; lv: number; inv?: number } // inv = 투자금 합계
 export type Phase = 'roll' | 'buy' | 'trip' | 'over'
-export type Pay = { from: string; to: string; amount: number; tile: number }
+export type Pay = { from: string; to: string; amount: number; tile: number; t?: number }
 export type CardPop = { emoji: string; text: string; who: string }
 export type LogLine = { t: number; text: string; pay?: Pay; card?: CardPop } // pay = 통행료(누가 누구에게 얼마) — 화면이 크게 보여 준다
 export type BoardState = {
@@ -81,12 +96,14 @@ export type BoardState = {
   log: LogLine[]
   winner: string | null
   round: number // 지금까지 굴린 횟수(통계)
+  pays?: Pay[] // 통행료 기록 전체(2026-12-01 — 누가 누구한테 걸렸는지). 이전 판은 이 칸이 없어 로그에 남은 것만 보인다
 }
+export const PAYS_MAX = 300
 
 export function newBoard(ids: string[], now: number): BoardState {
   return {
     players: ids.map(id => ({ id, pos: 0, cash: START_CASH, laps: 0, skip: 0, out: false, pass: 0 })),
-    turn: 0, owners: {}, phase: 'roll', dice: null, turnSince: now, log: [{ t: now, text: '🎲 새 판 시작! 출근 칸에서 출발' }], winner: null, round: 0,
+    turn: 0, owners: {}, phase: 'roll', dice: null, turnSince: now, log: [{ t: now, text: '🎲 새 판 시작! 출근 칸에서 출발' }], winner: null, round: 0, pays: [],
   }
 }
 
@@ -165,7 +182,9 @@ function land(s: BoardState, p: BPlayer, now: number, name: (id: string) => stri
       const paid = Math.min(fee, Math.max(0, p.cash))
       p.cash -= fee
       owner.cash += paid
-      say(s, now, `💸 ${name(p.id)} → ${name(o.id)}의 ${t.emoji} ${t.name} 통행료 ${fee}`, { from: p.id, to: o.id, amount: fee, tile: p.pos })
+      const pay: Pay = { from: p.id, to: o.id, amount: fee, tile: p.pos }
+      s.pays = [...payHistory(s), { ...pay, t: now }].slice(-PAYS_MAX) // 이전 판은 로그에 남은 기록부터 이어 붙인다(로그에 쓰기 전에)
+      say(s, now, `💸 ${name(p.id)} → ${name(o.id)}의 ${t.emoji} ${t.name} 통행료 ${fee}`, pay)
       settle(s, p, now, name)
       return
     }
