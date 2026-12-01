@@ -109,6 +109,14 @@ body {
 .pet-jump { animation: pet-jump .5s ease-out 3; }
 @keyframes pet-zzz { 0% { opacity: 0; transform: translate(0,0) } 30% { opacity: 1 } 100% { opacity: 0; transform: translate(6px,-10px) } }
 .pet-zzz { animation: pet-zzz 2s ease-out infinite; }
+/* 집에서 쉬는 호떡 — 숨 쉬듯 살짝 부풀었다 가라앉기 */
+@keyframes pet-breathe { 0%,100% { translate: 0 0; scale: 1 1 } 50% { translate: 0 0; scale: 1.015 1.06 } }
+.pet-breathe { animation: pet-breathe 2.8s ease-in-out infinite; }
+/* 하늘 꾸미기 — 풍선 둥실 · 별 반짝 */
+@keyframes pet-sky-bob { 0%,100% { translate: 0 0 } 50% { translate: 2px -6px } }
+.pet-sky-bob { animation: pet-sky-bob 3.2s ease-in-out infinite; }
+@keyframes pet-twinkle { 0%,100% { scale: 1 } 50% { scale: 1.25 } }
+.pet-twinkle { animation: pet-twinkle 1.8s ease-in-out infinite; }
 @keyframes pet-tear { 0% { opacity: 0; transform: translateY(0) } 30% { opacity: 1 } 100% { opacity: 0; transform: translateY(6px) } }
 .pet-tear { animation: pet-tear 1.6s ease-in infinite; }
 .pet-drool { animation: pet-tear 1.8s ease-in infinite; }

@@ -6,6 +6,7 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import PetDog, { type Mood, type Outfit, type Pose } from '@/components/pet/PetDog'
+import PetHouse, { HOUSE_RATIO, type HouseKind } from '@/components/pet/PetHouse'
 import { useMembers } from '@/lib/useMembers'
 import { displayName } from '@/lib/members'
 import {
@@ -21,8 +22,15 @@ const PetMeet = dynamic(() => import('@/components/pet/PetMeet'), { ssr: false }
 
 type Float = { id: number; text: string }
 
-function useWander(boxRef: React.RefObject<HTMLDivElement | null>, dogW: number, still: boolean, hasHouse: boolean) {
-  const [st, setSt] = useState<{ x: number; dir: 1 | -1; pose: Pose; ms: number }>({ x: 60, dir: 1, pose: 'stand', ms: 0 })
+// 집에 들어가 쉴 때 강아지 x — 집(오른쪽 끝에서 4px) 가운데에 맞춘다
+// 하늘 꾸미기 자리(조각 순서대로 나타남)
+const RAINBOW = ['#F87171', '#FB923C', '#FACC15', '#4ADE80', '#38BDF8', '#3B82F6', '#F9A8D4'] // 보라 대신 분홍
+const STARS = [{ left: '30%', top: 10, size: 12 }, { left: '44%', top: 26, size: 9 }, { left: '52%', top: 8, size: 13 }, { left: '66%', top: 22, size: 10 }, { left: '38%', top: 40, size: 8 }]
+const BALLOONS = [{ left: '26%', top: 30, hue: 0 }, { left: '40%', top: 14, hue: 120 }, { left: '56%', top: 34, hue: 200 }, { left: '70%', top: 12, hue: 40 }]
+export const houseRestX = (boxW: number, dogW: number, houseW: number) => Math.max(0, boxW - 4 - houseW / 2 - dogW / 2)
+function useWander(boxRef: React.RefObject<HTMLDivElement | null>, dogW: number, still: boolean, houseW: number) {
+  const hasHouse = houseW > 0
+  const [st, setSt] = useState<{ x: number; dir: 1 | -1; pose: Pose; ms: number; rest?: boolean }>({ x: 60, dir: 1, pose: 'stand', ms: 0 }) // rest = 집 안에서 쉬는 중
   const posRef = useRef(st) // 위치는 step 안에서만 바뀐다
   useEffect(() => {
     const box = boxRef.current
@@ -47,16 +55,18 @@ function useWander(boxRef: React.RefObject<HTMLDivElement | null>, dogW: number,
       const r = Math.random()
       if (restNext) {
         restNext = false
-        const next = { ...s, dir: 1 as const, pose: 'sleep' as Pose, ms: 0 }
+        // 집 안: 식빵 굽듯 웅크리고 깨어 있기(60%) 또는 잠깐 낮잠 — 12~22초
+        const next = { ...s, dir: 1 as const, pose: (Math.random() < 0.6 ? 'down' : 'sleep') as Pose, ms: 0, rest: true }
         posRef.current = next
         setSt(next)
-        schedule(6000 + Math.random() * 4000)
+        schedule(12000 + Math.random() * 10000)
         return
       }
-      // 집이 있으면 가끔(15%) 오른쪽 끝 집으로 걸어가 들어가서 쉰다
-      if (hasHouse && W > 0 && r < 0.15) {
-        const ms = (Math.abs(W - s.x) / 45) * 1000
-        const next = { x: W, dir: 1 as const, pose: 'walk' as Pose, ms }
+      // 집이 있으면 가끔(30%) 오른쪽 끝 집으로 걸어가 들어가서 쉰다
+      if (hasHouse && W > 0 && r < 0.3) {
+        const hx = houseRestX(box!.clientWidth, dogW, houseW)
+        const ms = (Math.abs(hx - s.x) / 45) * 1000
+        const next = { x: hx, dir: 1 as const, pose: 'walk' as Pose, ms }
         posRef.current = next
         setSt(next)
         restNext = true
@@ -73,14 +83,14 @@ function useWander(boxRef: React.RefObject<HTMLDivElement | null>, dogW: number,
         return
       }
       const pose: Pose = r < 0.72 ? 'sit' : r < 0.88 ? 'sniff' : 'stand'
-      const next = { ...s, pose, ms: 0 }
+      const next = { ...s, pose, ms: 0, rest: false }
       posRef.current = next
       setSt(next)
       schedule(1800 + Math.random() * 2600)
     }
     schedule(500)
     return () => { alive = false; if (timer) clearTimeout(timer); io.disconnect(); document.removeEventListener('visibilitychange', onVis) }
-  }, [boxRef, dogW, still, hasHouse])
+  }, [boxRef, dogW, still, houseW, hasHouse])
   return st
 }
 
@@ -142,7 +152,7 @@ export default function PetCard() {
   const nameOf = (id: string) => displayName(members.find(m => m.id === id)) || '누군가'
   return (
     <>
-      <Live s={s} nameOf={nameOf} memberIds={members.map(m => m.id)} onWalk={() => setWalkOpen(true)} onRoom={() => setRoomOpen(true)} onShop={() => setShopOpen(true)} onMeet={() => setMeetOpen(true)} />
+      <Live s={s} nameOf={nameOf} memberIds={members.map(m => m.id)} isLead={members.find(m => m.id === s.me)?.role === 'lead'} onWalk={() => setWalkOpen(true)} onRoom={() => setRoomOpen(true)} onShop={() => setShopOpen(true)} onMeet={() => setMeetOpen(true)} />
       {meetOpen && <PetMeet state={s} nameOf={nameOf} memberIds={members.map(m => m.id)} onClose={() => setMeetOpen(false)} />}
       {walkOpen && <PetWalkGame state={s} onClose={() => setWalkOpen(false)} />}
       {roomOpen && <PetRoom state={s} nameOf={nameOf} onClose={() => setRoomOpen(false)} />}
@@ -160,7 +170,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   )
 }
 
-function Live({ s, nameOf, memberIds, onWalk, onRoom, onShop, onMeet }: { s: PetState; nameOf: (id: string) => string; memberIds: string[]; onWalk: () => void; onRoom: () => void; onShop: () => void; onMeet: () => void }) {
+function Live({ s, nameOf, memberIds, isLead, onWalk, onRoom, onShop, onMeet }: { s: PetState; nameOf: (id: string) => string; memberIds: string[]; isLead: boolean; onWalk: () => void; onRoom: () => void; onShop: () => void; onMeet: () => void }) {
   const pet = s.pet!
   const age = Math.max(1, pet.age)
   const st = stageOf(age)
@@ -182,8 +192,19 @@ function Live({ s, nameOf, memberIds, onWalk, onRoom, onShop, onMeet }: { s: Pet
   const signTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [playing, setPlaying] = useState<{ toy: ToyKey; fx: ToyFx } | null>(null)
   const ownedSet = new Set<ShopKey>(s.items.map(i => i.item))
-  const hasHouse = SHOP.some(x => x.house && ownedSet.has(x.key))
-  const w = useWander(boxRef, dogW, sleeping || grumpy || pet.status === 'runaway' || !!trick || !!playing, hasHouse)
+  // 집은 제일 비싼 것 하나 — 강아지보다 크게(너비 1.45배)
+  const house = [...SHOP].reverse().find(x => x.house && ownedSet.has(x.key))
+  const houseW = house ? Math.round(dogW * 1.45) : 0
+  const houseH = Math.round(houseW * HOUSE_RATIO)
+  const w = useWander(boxRef, dogW, sleeping || grumpy || pet.status === 'runaway' || !!trick || !!playing, houseW)
+  const [boxW, setBoxW] = useState(0)
+  useEffect(() => {
+    const el = boxRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setBoxW(el.clientWidth))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
   const open = openMealSlot(s)
   const fedNow = !!open && open.feeders.includes(s.me)
   const tricks = useMemo(() => learnedTricks(s.train_total), [s.train_total])
@@ -292,7 +313,17 @@ function Live({ s, nameOf, memberIds, onWalk, onRoom, onShop, onMeet }: { s: Pet
     return () => { alive = false; clearTimeout(t) }
   }, [])
   const meetMine = s.meeting?.find(m => m.member_id === s.me)
-  const meetLeft = !s.meet_used || !!meetMine ? 1 : 0
+  // 📣 팀장 소집 중이면 하루 1번과 무관하게 만나러 갈 수 있다
+  const summonOn = !!s.summon && Date.parse(s.summon.until) > Date.parse(s.now)
+  const meetLeft = !s.meet_used || !!meetMine || summonOn ? 1 : 0
+  const summon = async () => {
+    if (busy) return
+    setBusy('summon')
+    const r = await petAct('summon')
+    setBusy(null)
+    if (!r.ok) { setToast(r.error); return }
+    onMeet()
+  }
   const doTalk = (a: TalkAction) => {
     setTalk(null)
     if (a === 'feed') feed()
@@ -314,13 +345,17 @@ function Live({ s, nameOf, memberIds, onWalk, onRoom, onShop, onMeet }: { s: Pet
   const walkNow = walkLeft(s)
   const walkDone = (s.mine.walk_success ?? 0) > 0
   // 마당 소품: 산 장난감 전부 + 집은 제일 비싼 것 하나 + 꾸미기
-  const house = [...SHOP].reverse().find(x => x.house && ownedSet.has(x.key))
   const toys = SHOP.filter(x => !x.house && !x.deco && ownedSet.has(x.key))
   // 꾸미기: 10코인마다 한 조각(잔디 8칸·꽃 6송이·울타리 5칸·나무 6단계)
   const grassN = decoPieces(s, 'grass').got
   const flowerN = decoPieces(s, 'flowers').got
   const fenceN = decoPieces(s, 'fence').got
   const treeN = decoPieces(s, 'tree').got
+  // ☁️ 하늘: 해님 3 · 풍선 4 · 별 5 · 무지개 7조각
+  const sunN = decoPieces(s, 'sky_sun').got
+  const balloonN = decoPieces(s, 'sky_balloon').got
+  const starN = decoPieces(s, 'sky_stars').got
+  const rainbowN = decoPieces(s, 'sky_rainbow').got
   // 🎁 팻말: 누가 사 줬는지(많이 낸 순). 꽃은 송이마다 주인이 있고, 같은 사람 꽃은 팻말 하나로 묶는다
   const donorIds = (key: ShopKey) => donorsOf(s, key).map(d => d.member_id)
   const giftText = (ids: string[], label: string) => {
@@ -342,7 +377,11 @@ function Live({ s, nameOf, memberIds, onWalk, onRoom, onShop, onMeet }: { s: Pet
   const flowerOwners = pieceOwners(s, 'flowers')
   const treeLook = treeN >= 6 ? { icon: '🌳', size: 64 } : treeN >= 4 ? { icon: '🌿', size: 22 + treeN * 6 } : treeN >= 1 ? { icon: '🌱', size: 14 + treeN * 5 } : null
   const toyUsed = (s.mine.toy ?? 0) > 0
-  const resting = hasHouse && w.pose === 'sleep' && !sleeping && !playing
+  // 집에서 쉬는 중: 낮에 들어가 쉬기 + 자는 시간(집이 있으면 집 안에서 잔다)
+  const inHouse = !!house && !playing && !grumpy && (sleeping || !!w.rest)
+  const loafing = inHouse && !sleeping && w.pose === 'down' // 🍞 식빵 굽기(깨어 있음)
+  const resting = inHouse
+  const dogX = inHouse && sleeping && boxW ? houseRestX(boxW, dogW, houseW) : sleeping ? 70 : w.x
 
   const playToy = async (toy: ToyKey) => {
     if (busy || playing) return
@@ -414,7 +453,7 @@ function Live({ s, nameOf, memberIds, onWalk, onRoom, onShop, onMeet }: { s: Pet
         <button onClick={() => setPromoClosed(true)} className="mb-2 text-left text-[12px] rounded-lg bg-[#FFF3DC] text-[#8A5A1C] px-3 py-1.5">{promo} <span className="text-[#B9965F]">닫기</span></button>
       )}
       {/* 마당 */}
-      <div ref={boxRef} className="relative rounded-xl overflow-hidden flex-1" style={{ minHeight: 150, background: sleeping ? 'linear-gradient(to top, #CFDCCB 0 48px, #DCE3F2 48px)' : 'linear-gradient(to top, #DCEFD2 0 48px, #EAF4FF 48px)' }}>
+      <div ref={boxRef} className="relative rounded-xl overflow-hidden flex-1" style={{ minHeight: house ? Math.max(150, houseH + 14) : 150, background: sleeping ? 'linear-gradient(to top, #CFDCCB 0 48px, #DCE3F2 48px)' : 'linear-gradient(to top, #DCEFD2 0 48px, #EAF4FF 48px)' }}>
         {/* 잔디: 8칸 중 모인 만큼 왼쪽부터 깔린다 */}
         {Array.from({ length: grassN }, (_, i) => (
           <div key={`g${i}`} {...signProps('grass', giftText(donorIds('grass'), '잔디'), {})} className="absolute bottom-0" style={{ cursor: 'pointer', left: `${i * 12.5}%`, width: '12.6%', height: 48, background: `repeating-linear-gradient(100deg, transparent 0 7px, rgba(60,130,50,.22) 7px 9px), ${sleeping ? '#9FC48E' : '#A9D98F'}` }} aria-hidden />
@@ -429,17 +468,42 @@ function Live({ s, nameOf, memberIds, onWalk, onRoom, onShop, onMeet }: { s: Pet
           <span key={`fl${i}`} {...signProps(`fl${i}`, flowerOwners[i] ? `${nameOf(flowerOwners[i])}님 꽃 ${f}` : null, i < 3 ? { left: `calc(${12 + i * 14}% - 6px)`, bottom: 46 + (i % 2) * 6 } : { right: `calc(${88 - i * 14}% - 18px)`, bottom: 46 + (i % 2) * 6 })}
             className="absolute text-[13px] leading-none" style={{ cursor: 'pointer', left: `${12 + i * 14}%`, bottom: 30 + (i % 2) * 6 }}>{f}</span>
         ))}
+        {/* ☁️ 하늘 꾸미기 — 무지개(띠 하나씩) · 별(밤엔 반짝) · 풍선(둥실) · 해님(밤엔 달) */}
+        {rainbowN > 0 && (
+          <svg {...signProps('sky_rainbow', giftText(donorIds('sky_rainbow'), '무지개'), { left: '6%', top: 70 })} className="absolute" style={{ cursor: 'pointer', left: '6%', top: 8, opacity: sleeping ? 0.3 : 0.6 }} width={170} height={86} viewBox="0 0 170 86">
+            {RAINBOW.slice(0, rainbowN).map((col, i) => <path key={i} d={`M${8 + i * 6} 86 A${77 - i * 6} ${77 - i * 6} 0 0 1 ${162 - i * 6} 86`} fill="none" stroke={col} strokeWidth={6} />)}
+          </svg>
+        )}
+        {STARS.slice(0, starN).map((p, i) => (
+          <span key={`st${i}`} {...signProps('sky_stars', giftText(donorIds('sky_stars'), '별'), { left: p.left, top: p.top + 18 })}
+            className="pet-twinkle absolute leading-none" style={{ cursor: 'pointer', left: p.left, top: p.top, fontSize: p.size, opacity: sleeping ? 1 : 0.45, animationDelay: `${i * 0.4}s` }}>⭐</span>
+        ))}
+        {BALLOONS.slice(0, balloonN).map((b, i) => (
+          <span key={`bl${i}`} {...signProps('sky_balloon', giftText(donorIds('sky_balloon'), '풍선'), { left: b.left, top: b.top + 30 })}
+            className="pet-sky-bob absolute leading-none" style={{ cursor: 'pointer', left: b.left, top: b.top, fontSize: 22, filter: `hue-rotate(${b.hue}deg)`, animationDelay: `${i * 0.7}s` }}>🎈</span>
+        ))}
+        {sunN > 0 && (
+          <span {...signProps('sky_sun', giftText(donorIds('sky_sun'), '해님'), { right: 8, top: 18 + sunN * 9 })}
+            className="absolute leading-none transition-all duration-700" style={{ cursor: 'pointer', right: 44, top: 6, fontSize: 16 + sunN * 8 }}>{sleeping ? '🌕' : '☀️'}</span>
+        )}
         <span className="absolute left-[18%] top-3 text-[20px] opacity-60" aria-hidden>☁️</span>
+        {/* 📣 팀장 소집: 소집 중이면 모두에게 띠, 아니면 팀장에게만 소집 버튼 */}
+        {summonOn ? (
+          <button onClick={onMeet} className="absolute left-1/2 -translate-x-1/2 top-2 z-40 animate-bounce whitespace-nowrap rounded-full bg-[#F0A24A] px-3 py-1 text-[12px] font-bold text-white shadow-md">📣 {s.summon?.by ? nameOf(s.summon.by) : '팀장'}님 소집! {hhmm(s.summon!.until)}까지 · 🐾 만나러 가기</button>
+        ) : isLead && pet.status === 'active' && (
+          <button onClick={() => void summon()} disabled={!!busy} title="3분 동안 모두 하루 1번과 상관없이 만나러 올 수 있어요" className="absolute left-2 z-30 rounded-full border border-[#E8E8E4] bg-white/90 px-2.5 py-1 text-[11.5px] font-semibold text-[#8A5A1C] hover:bg-white disabled:opacity-40" style={{ top: sleeping || woken ? 34 : 8 }}>📣 소집</button>
+        )}
         <span className="absolute left-[58%] top-7 text-[14px] opacity-40" aria-hidden>☁️</span>
-        {sleeping && <span className="absolute right-3 top-2 text-[18px]" aria-hidden>{s.workday ? '🌙' : '🏖'}</span>}
+        {sleeping && !(sunN > 0 && s.workday) && <span className="absolute right-3 top-2 text-[18px]" aria-hidden>{s.workday ? '🌙' : '🏖'}</span>}
         {sleeping && (
           <button onClick={wake} disabled={!!busy || (s.mine.wake ?? 0) >= 3} title="깨우면 짜증 내요 — 내 애정도 -3, 10분 동안 깨어 있음 (하루 3번)"
             className="absolute left-2 top-2 z-30 text-[11.5px] font-semibold px-2.5 py-1 rounded-full bg-white/90 border border-[#E8E8E4] text-[#6B5B3E] hover:bg-white disabled:opacity-40">⏰ 깨우기 <span className="text-[#E0605A]">-3❤</span></button>
         )}
         {woken && !grumpy && <span className="absolute left-2 top-2 z-30 text-[11px] rounded-full bg-white/85 px-2 py-0.5 text-[#8A6A3A]" title="누가 깨워서 잠깐 깨어 있어요">😤 {s.awake_by ? `${s.awake_by === s.me ? '내가' : `${nameOf(s.awake_by)}님이`} 깨움` : '잠 깬 중'} · {hhmm(s.awake_until!)}까지</span>}
-        {/* 집은 강아지보다 앞(z-20) — 들어가 쉬면 몸이 집에 가려진다 */}
-        {house && <span {...signProps('house', giftText(donorIds(house.key), house.label), { right: 4, bottom: 68 })} className="absolute right-0 bottom-1 z-20 text-[64px] leading-none" style={{ cursor: 'pointer' }}>{house.icon}</span>}
-        {resting && <span className="pet-zzz absolute right-10 z-30 text-[13px]" style={{ bottom: 64 }} aria-hidden>💤</span>}
+        {/* 집: 문 안쪽(강아지 뒤) + 벽·지붕(강아지 앞, z-20) — 들어가 쉬면 문 안에 누운 모습이 보인다 */}
+        {house && <div className="absolute bottom-1 pointer-events-none" style={{ right: 4 }}><PetHouse kind={house.key as HouseKind} layer="back" width={houseW} night={sleeping} /></div>}
+        {house && <div {...signProps('house', giftText(donorIds(house.key), house.label), { right: 4, bottom: houseH + 8 })} className="absolute bottom-1 z-20" style={{ right: 4, cursor: 'pointer' }}><PetHouse kind={house.key as HouseKind} layer="front" width={houseW} night={sleeping} /></div>}
+        {resting && !loafing && <span className="pet-zzz absolute z-30 text-[18px]" style={{ right: 4 + houseW / 2 - 6, bottom: Math.round(houseH * 0.6) }} aria-hidden>💤</span>}
         {toys.filter(t => t.key !== playing?.toy).map((t, i) => (
           <span key={t.key} {...signProps(`toy-${t.key}`, giftText(donorIds(t.key), t.label), { left: `calc(${30 + i * 9}% - 8px)`, bottom: 26 })}
             className="absolute text-[16px] leading-none" style={{ cursor: 'pointer', left: `${30 + i * 9}%`, bottom: 6 }}>{t.icon}</span>
@@ -451,8 +515,8 @@ function Live({ s, nameOf, memberIds, onWalk, onRoom, onShop, onMeet }: { s: Pet
           <button key={p.key} onClick={() => run('poop', p.key, 'happy', 'jump', () => '깨끗해졌어요 ✨')} disabled={!!busy} title="똥 치우기"
             className="absolute z-10 text-[22px] leading-none hover:scale-125 transition-transform cursor-pointer" style={{ left: `${58 + i * 14}%`, bottom: 10 }}>💩</button>
         ))}
-        <div className="absolute bottom-1 left-0 will-change-transform pointer-events-none" style={{ width: dogW, transform: `translateX(${sleeping ? 70 : w.x}px)`, transition: `transform ${w.ms}ms linear` }}>
-          <div className="relative" style={{ transform: `scaleX(${w.dir})`, transition: 'transform .2s' }}>
+        <div className="absolute bottom-1 left-0 will-change-transform pointer-events-none" style={{ width: dogW, transform: `translateX(${dogX}px)`, transition: `transform ${w.ms}ms linear` }}>
+          <div className={`relative ${inHouse ? 'pet-breathe' : ''}`} style={{ transform: `scaleX(${inHouse ? 1 : w.dir})${inHouse ? ' scale(.9)' : ''}`, transformOrigin: '50% 100%', transition: 'transform .2s' }}>
             <div className={playing?.fx.dogCls ?? trickInfo?.cls}>
               <PetDog breed="shiba" age={age} mood={playing ? 'happy' : mood} pose={pose} outfit={outfit} />
             </div>
@@ -527,7 +591,7 @@ function Live({ s, nameOf, memberIds, onWalk, onRoom, onShop, onMeet }: { s: Pet
         <Act icon="🎾" label="놀기" {...unlockLeft(s, 'play')} busy={busy === 'play'} onClick={() => run('play', null, 'happy', 'jump')} />
         <Act icon="✋" label="쓰담" {...unlockLeft(s, 'pat')} busy={busy === 'pat'} onClick={() => run('pat', null, 'happy', 'sit')} />
         <Act icon="🧸" label="장난감" left={1} hot={toyPick} busy={busy === 'toy'} onClick={() => setToyPick(v => !v)} />
-        <Act icon="🐾" label="만나기" left={meetLeft} hot={!!meetMine} busy={false} onClick={() => (sleeping && !meetMine ? setToast(`${pet.name}이 자고 있어요 — ⏰ 깨워야 만날 수 있어요`) : onMeet())} />
+        <Act icon="🐾" label="만나기" left={meetLeft} hot={!!meetMine} busy={false} onClick={() => (sleeping && !meetMine && !summonOn ? setToast(`${pet.name}이 자고 있어요 — ⏰ 깨워야 만날 수 있어요`) : onMeet())} />
         <Act icon="🦮" label="산책" left={walkNow} soon={!walkNow && !walkDone && s.workday} hot={!!walkNow} busy={false} onClick={onWalk} />
         {age >= 31 && <Act icon="🎓" label="훈련" {...unlockLeft(s, 'train')} busy={busy === 'train'} onClick={() => run('train', null, 'happy', 'paw', r => {
           const learned = learnedTricks(r.train_total as number).at(-1)

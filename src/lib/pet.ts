@@ -39,6 +39,7 @@ export type PetState = {
   wakes?: Record<string, number>
   meeting?: { member_id: string; until: string }[]
   meet_used?: boolean
+  summon?: { until: string; by: string | null } | null // 📣 팀장 소집 중(3분) — 하루 1번과 무관하게 만나기(pet_sky_summon.sql)
   // 2026-11-25 pet_runaway_v2.sql — 깨운 사람 · 최근 7일 애정도 · 오늘 쉬는 끼니(휴가·반차·외근) · 연속으로 못 준 끼니 · 가출 원인·사과
   awake_by?: string | null
   affection_recent?: { member_id: string; points: number }[]
@@ -83,9 +84,9 @@ export function hhmm(iso: string) {
 }
 
 // 🪙 상점 — 팀 나무 물주기 1번 = 1코인(2026-11-01~). 여럿이 나눠 보태서 가격이 다 차면 팀 소유. 집은 제일 비싼 것 하나만 놓인다.
-export type ShopKey = 'ball' | 'rope' | 'duck' | 'bear' | 'house_box' | 'house_wood' | 'house_red' | 'flowers' | 'fence' | 'tree' | 'grass'
+export type ShopKey = 'ball' | 'rope' | 'duck' | 'bear' | 'house_box' | 'house_wood' | 'house_red' | 'flowers' | 'fence' | 'tree' | 'grass' | 'sky_sun' | 'sky_balloon' | 'sky_stars' | 'sky_rainbow'
 export type ToyKey = 'ball' | 'rope' | 'duck' | 'bear'
-export const SHOP: { key: ShopKey; icon: string; label: string; price: number; house?: boolean; deco?: boolean }[] = [
+export const SHOP: { key: ShopKey; icon: string; label: string; price: number; house?: boolean; deco?: boolean; sky?: boolean }[] = [
   { key: 'ball', icon: '⚽', label: '공', price: 15 },
   { key: 'rope', icon: '🪢', label: '터그 밧줄', price: 25 },
   { key: 'duck', icon: '🐤', label: '삑삑이', price: 35 },
@@ -97,6 +98,11 @@ export const SHOP: { key: ShopKey; icon: string; label: string; price: number; h
   { key: 'fence', icon: '🪵', label: '나무 울타리', price: 50, deco: true },
   { key: 'tree', icon: '🌳', label: '큰 나무', price: 60, deco: true },
   { key: 'grass', icon: '🌱', label: '잔디 깔기', price: 80, deco: true },
+  // ☁️ 하늘 꾸미기(2026-12-01, pet_sky_summon.sql) — 꾸미기처럼 10코인마다 한 조각
+  { key: 'sky_sun', icon: '☀️', label: '해님', price: 30, deco: true, sky: true },
+  { key: 'sky_balloon', icon: '🎈', label: '풍선', price: 40, deco: true, sky: true },
+  { key: 'sky_stars', icon: '⭐', label: '별', price: 50, deco: true, sky: true },
+  { key: 'sky_rainbow', icon: '🌈', label: '무지개', price: 70, deco: true, sky: true },
 ]
 // 꾸미기는 10코인마다 한 조각씩 마당에 생긴다(퍼즐처럼) — 다 모이면 완성
 export const DECO_PIECE = 10
@@ -161,6 +167,8 @@ export const TRICKS: { key: TrickKey; label: string; need: number; say: string }
 export const learnedTricks = (trainTotal: number) => TRICKS.filter(t => trainTotal >= t.need)
 
 const ERROR_TEXT: Record<string, string> = {
+  NOT_LEAD: '팀장만 소집할 수 있어요',
+  SUMMONING: '이미 소집 중이에요',
   NOT_MEMBER: '팀원 계정으로 로그인해야 해요',
   NO_PET: '아직 키우는 동물이 없어요',
   RUNAWAY: '호떡이 가출했어요… 먼저 찾아 주세요',

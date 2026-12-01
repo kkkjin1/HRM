@@ -67,7 +67,7 @@ export default function PetShop({ state: s, nameOf, onClose }: { state: PetState
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-[16px] font-bold">🪙 {name} 상점</p>
-            <p className="text-[12px] text-[#6B6B66] mt-0.5">팀 나무에 물 주면 🪙{COIN_PER_WATER} · 내 코인 <b className="text-[#8A6A1C]">{s.coins}</b> · 같이 보태서 사요</p>
+            <p className="text-[12px] text-[#6B6B66] mt-0.5">물주기 🪙{COIN_PER_WATER} · 운동장 게임으로도 모여요 · 내 코인 <b className="text-[#8A6A1C]">{s.coins}</b> · 같이 보태서 사요</p>
           </div>
           <button onClick={onClose} className="text-[#9C9C96] hover:text-[#1F1F1D] text-[20px] leading-none" aria-label="닫기">×</button>
         </div>
@@ -76,7 +76,9 @@ export default function PetShop({ state: s, nameOf, onClose }: { state: PetState
         <p className="mt-4 mb-1.5 text-[12.5px] font-semibold text-[#6B6B66]">🎾 장난감 <span className="font-normal text-[#9C9C96]">· 🧸 버튼으로 하루 1번 같이 놀아요</span></p>
         <div className="grid grid-cols-2 gap-2">{SHOP.filter(x => !x.house && !x.deco).map(card)}</div>
         <p className="mt-4 mb-1.5 text-[12.5px] font-semibold text-[#6B6B66]">🌳 마당 꾸미기 <span className="font-normal text-[#9C9C96]">· 🪙{DECO_PIECE}마다 한 조각씩 생겨요</span></p>
-        <div className="grid grid-cols-2 gap-2">{SHOP.filter(x => x.deco).map(card)}</div>
+        <div className="grid grid-cols-2 gap-2">{SHOP.filter(x => x.deco && !x.sky).map(card)}</div>
+        <p className="mt-4 mb-1.5 text-[12.5px] font-semibold text-[#6B6B66]">☁️ 하늘 꾸미기 <span className="font-normal text-[#9C9C96]">· 🪙{DECO_PIECE}마다 한 조각씩 생겨요</span></p>
+        <div className="grid grid-cols-2 gap-2">{SHOP.filter(x => x.sky).map(card)}</div>
         {msg && <p className="mt-3 text-[12px] text-[#8A6A3A]">{msg}</p>}
         <p className="mt-3 text-[11px] text-[#9C9C96]">🎁 보탠 코인 1개당 내 애정도 +2 · 가격이 다 차면 팀 물건이 돼요 · 보탠 코인은 돌려받을 수 없어요</p>
       </div>
