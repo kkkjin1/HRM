@@ -97,6 +97,7 @@ export function equipPayload(car: CarLook): Record<string, unknown> {
 }
 
 export function garageErrorText(msg: string) {
+  if (msg.includes('NOT_ME')) return '내 차고만 바꿀 수 있어요 — 새로고침 후 다시 해 주세요'
   if (msg.includes('NOT_ENOUGH_COINS')) return '🪙 코인이 모자라요'
   if (msg.includes('ALREADY_OWNED')) return '이미 가진 부품이에요'
   if (msg.includes('NEED_SPORT')) return '스포츠 차체를 먼저 사야 해요'
