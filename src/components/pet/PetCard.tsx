@@ -27,6 +27,38 @@ type Float = { id: number; text: string }
 const RAINBOW = ['#F87171', '#FB923C', '#FACC15', '#4ADE80', '#38BDF8', '#3B82F6', '#F9A8D4'] // 보라 대신 분홍
 const STARS = [{ left: '30%', top: 10, size: 12 }, { left: '44%', top: 26, size: 9 }, { left: '52%', top: 8, size: 13 }, { left: '66%', top: 22, size: 10 }, { left: '38%', top: 40, size: 8 }]
 const BALLOONS = [{ left: '26%', top: 30, hue: 0 }, { left: '40%', top: 14, hue: 120 }, { left: '56%', top: 34, hue: 200 }, { left: '70%', top: 12, hue: 40 }]
+// 🏡 풍경 단계 — 집이 좋을수록 하늘·땅 색이 깊어지고, 같은 잔디·꽃도 더 좋은 것으로 보인다
+const blades = (c: string) => `repeating-linear-gradient(100deg, transparent 0 7px, ${c} 7px 9px)`
+const SCENE = [
+  { day: 'linear-gradient(to top, #DCEFD2 0 48px, #EAF4FF 48px)', night: 'linear-gradient(to top, #CFDCCB 0 48px, #DCE3F2 48px)',
+    grass: (n: boolean) => `${blades('rgba(60,130,50,.22)')}, ${n ? '#9FC48E' : '#A9D98F'}`, flowers: ['🌷', '🌼', '🌸', '🌷', '🌼', '🌸'], flowerSize: 13 },
+  { day: 'linear-gradient(to top, #D6EECB 0 48px, #F3F8FF 48px, #E3F0FF)', night: 'linear-gradient(to top, #C8D9C2 0 48px, #D6DEEF 48px)',
+    grass: (n: boolean) => `${blades('rgba(50,125,45,.26)')}, linear-gradient(#B6E39C, ${n ? '#93BC82' : '#9ED585'})`, flowers: ['🌷', '🌼', '🌸', '🌷', '🌼', '🌸'], flowerSize: 15 },
+  { day: 'linear-gradient(to top, #CFEBC0 0 48px, #FFF4E2 48px, #E6F1FF 75%)', night: 'linear-gradient(to top, #C1D6BA 0 48px, #E3DCE8 48px, #CFD8EC 75%)',
+    grass: (n: boolean) => `radial-gradient(circle at 30% 40%, rgba(255,255,255,.35) 0 1.5px, transparent 2px) 0 0 / 14px 12px, ${blades('rgba(40,120,40,.28)')}, linear-gradient(#A6DE88, ${n ? '#86B474' : '#8DCD6F'})`,
+    flowers: ['🌷', '🌻', '🌸', '🌹', '🌼', '🌺'], flowerSize: 16 },
+  { day: 'linear-gradient(to top, #C6E8B4 0 48px, #FFEFD6 48px, #FFF8EC 60%, #E2EEFF)', night: 'linear-gradient(to top, #B8D2AE 0 48px, #E6D9E0 48px, #C9D3EA 70%)',
+    grass: (n: boolean) => `radial-gradient(circle at 20% 30%, #FFF6A8 0 1.6px, transparent 2.2px) 0 0 / 18px 15px, radial-gradient(circle at 70% 65%, #FFFFFF 0 1.4px, transparent 2px) 0 0 / 22px 17px, ${blades('rgba(35,115,35,.3)')}, linear-gradient(#9ADB78, ${n ? '#7AAE68' : '#7CC55C'})`,
+    flowers: ['🌹', '🌻', '🌺', '💐', '🌷', '🌸'], flowerSize: 18 },
+]
+// 먼 풍경(언덕·숲·산) — 상자 집: 언덕 / 나무 집: + 숲 / 빨간 지붕 집: + 먼 산
+function YardScenery({ tier, night }: { tier: number; night: boolean }) {
+  const f = (day: string, nt: string) => (night ? nt : day)
+  return (
+    <svg className="absolute inset-x-0 pointer-events-none" style={{ bottom: 40 }} width="100%" height={110} viewBox="0 0 400 110" preserveAspectRatio="none" aria-hidden>
+      {tier >= 3 && <path d="M0 70 L50 30 L90 58 L140 18 L190 60 L240 34 L290 64 L340 26 L400 62 V110 H0 Z" fill={f('#CFDDEB', '#A9B6CB')} />}
+      {tier >= 3 && <path d="M134 24 L140 18 L146 24 L142 26 Z M334 32 L340 26 L346 32 L342 34 Z" fill="#FFFFFF" opacity={night ? 0.5 : 0.9} />}
+      <path d="M0 86 Q60 58 130 80 T260 76 T400 72 V110 H0 Z" fill={f('#CDE7BF', '#AFC6A8')} />
+      {tier >= 2 && [30, 58, 210, 236, 330, 352, 372].map((x, i) => (
+        <g key={x}>
+          <rect x={x - 1.5} y={86 - (i % 3) * 3} width={3} height={10} fill={f('#8B6B4A', '#6E5A45')} />
+          <circle cx={x} cy={80 - (i % 3) * 3} r={9 + (i % 2) * 2} fill={f(i % 2 ? '#9CCB84' : '#8EC077', '#7D9E72')} />
+        </g>
+      ))}
+      <path d="M0 98 Q80 84 170 96 T340 92 T400 94 V110 H0 Z" fill={f('#BFE0AE', '#A3BC98')} />
+    </svg>
+  )
+}
 export const houseRestX = (boxW: number, dogW: number, houseW: number) => Math.max(0, boxW - 4 - houseW / 2 - dogW / 2)
 function useWander(boxRef: React.RefObject<HTMLDivElement | null>, dogW: number, still: boolean, houseW: number) {
   const hasHouse = houseW > 0
@@ -375,6 +407,9 @@ function Live({ s, nameOf, memberIds, isLead, onWalk, onRoom, onShop, onMeet }: 
     style: { cursor: 'pointer' } as React.CSSProperties,
   } : {}
   const flowerOwners = pieceOwners(s, 'flowers')
+  // 🏡 집이 생기면 풍경이 한 단계씩 좋아진다(산 꽃·잔디 개수는 그대로, 더 좋은 꽃·잔디로 보인다)
+  const tier = house ? (['house_box', 'house_wood', 'house_red'] as ShopKey[]).indexOf(house.key) + 1 : 0
+  const look = SCENE[tier]
   const treeLook = treeN >= 6 ? { icon: '🌳', size: 64 } : treeN >= 4 ? { icon: '🌿', size: 22 + treeN * 6 } : treeN >= 1 ? { icon: '🌱', size: 14 + treeN * 5 } : null
   const toyUsed = (s.mine.toy ?? 0) > 0
   // 집에서 쉬는 중: 낮에 들어가 쉬기 + 자는 시간(집이 있으면 집 안에서 잔다)
@@ -453,10 +488,15 @@ function Live({ s, nameOf, memberIds, isLead, onWalk, onRoom, onShop, onMeet }: 
         <button onClick={() => setPromoClosed(true)} className="mb-2 text-left text-[12px] rounded-lg bg-[#FFF3DC] text-[#8A5A1C] px-3 py-1.5">{promo} <span className="text-[#B9965F]">닫기</span></button>
       )}
       {/* 마당 */}
-      <div ref={boxRef} className="relative rounded-xl overflow-hidden flex-1" style={{ minHeight: house ? Math.max(150, houseH + 14) : 150, background: sleeping ? 'linear-gradient(to top, #CFDCCB 0 48px, #DCE3F2 48px)' : 'linear-gradient(to top, #DCEFD2 0 48px, #EAF4FF 48px)' }}>
+      <div ref={boxRef} className="relative rounded-xl overflow-hidden flex-1" style={{ minHeight: house ? Math.max(150, houseH + 14) : 150, background: sleeping ? look.night : look.day }}>
+        {tier > 0 && <YardScenery tier={tier} night={sleeping} />}
+        {/* 디딤돌: 나무 집부터 — 집 문에서 마당 쪽으로 */}
+        {tier >= 2 && house && [0, 1, 2, 3].map(k => (
+          <span key={`st${k}`} className="absolute rounded-[50%]" style={{ right: 4 + houseW / 2 + 26 + k * 30, bottom: 8 + (k % 2) * 5, width: 22 - k * 2, height: 8, background: sleeping ? '#B7B2A6' : '#E4DCCB', boxShadow: 'inset 0 -2px 0 rgba(0,0,0,.12)' }} aria-hidden />
+        ))}
         {/* 잔디: 8칸 중 모인 만큼 왼쪽부터 깔린다 */}
         {Array.from({ length: grassN }, (_, i) => (
-          <div key={`g${i}`} {...signProps('grass', giftText(donorIds('grass'), '잔디'), {})} className="absolute bottom-0" style={{ cursor: 'pointer', left: `${i * 12.5}%`, width: '12.6%', height: 48, background: `repeating-linear-gradient(100deg, transparent 0 7px, rgba(60,130,50,.22) 7px 9px), ${sleeping ? '#9FC48E' : '#A9D98F'}` }} aria-hidden />
+          <div key={`g${i}`} {...signProps('grass', giftText(donorIds('grass'), '잔디'), {})} className="absolute bottom-0" style={{ cursor: 'pointer', left: `${i * 12.5}%`, width: '12.6%', height: 48, background: look.grass(sleeping) }} aria-hidden />
         ))}
         {treeLook && <span {...signProps('tree', giftText(donorIds('tree'), '나무'), { left: '2%', bottom: 34 + treeLook.size })} className="absolute leading-none transition-all duration-700" style={{ cursor: 'pointer', left: '4%', bottom: 30, fontSize: treeLook.size }}>{treeLook.icon}</span>}
         {/* 울타리: 5칸 */}
@@ -464,9 +504,9 @@ function Live({ s, nameOf, memberIds, isLead, onWalk, onRoom, onShop, onMeet }: 
           <div key={`f${i}`} {...signProps('fence', giftText(donorIds('fence'), '울타리'), {})} className="absolute" style={{ cursor: 'pointer', left: `${i * 20}%`, width: '20.2%', bottom: 40, height: 22, background: 'linear-gradient(#B98A55, #B98A55) 0 6px / 100% 3px no-repeat, linear-gradient(#B98A55, #B98A55) 0 14px / 100% 3px no-repeat, repeating-linear-gradient(90deg, #C99A63 0 6px, transparent 6px 22px)' }} aria-hidden />
         ))}
         {/* 꽃: 6송이 */}
-        {['🌷', '🌼', '🌸', '🌷', '🌼', '🌸'].slice(0, flowerN).map((f, i) => (
+        {look.flowers.slice(0, flowerN).map((f, i) => (
           <span key={`fl${i}`} {...signProps(`fl${i}`, flowerOwners[i] ? `${nameOf(flowerOwners[i])}님 꽃 ${f}` : null, i < 3 ? { left: `calc(${12 + i * 14}% - 6px)`, bottom: 46 + (i % 2) * 6 } : { right: `calc(${88 - i * 14}% - 18px)`, bottom: 46 + (i % 2) * 6 })}
-            className="absolute text-[13px] leading-none" style={{ cursor: 'pointer', left: `${12 + i * 14}%`, bottom: 30 + (i % 2) * 6 }}>{f}</span>
+            className="absolute leading-none" style={{ cursor: 'pointer', left: `${12 + i * 14}%`, bottom: 30 + (i % 2) * 6, fontSize: look.flowerSize, filter: tier >= 3 ? 'drop-shadow(0 1px 1px rgba(0,0,0,.18))' : undefined }}>{f}</span>
         ))}
         {/* ☁️ 하늘 꾸미기 — 무지개(띠 하나씩) · 별(밤엔 반짝) · 풍선(둥실) · 해님(밤엔 달) */}
         {rainbowN > 0 && (
