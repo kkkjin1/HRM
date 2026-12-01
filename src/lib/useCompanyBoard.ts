@@ -79,13 +79,18 @@ export function useCompanyBoard() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 서버에서 받은 뒤(비동기)에만 상태를 바꾼다
     void fetchAll()
     const sb = createClient()
-    const ch = sb.channel('company-board')
+    // 채널 이름은 구독마다 새로(2026-12-01) — 같은 이름이면 supabase가 지우는 중인 예전 채널을 돌려줘서 탭을 오간 뒤 실시간이 끊겼다
+    const ch = sb.channel(`company-board-${Math.random().toString(36).slice(2)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'company_board_games' }, payload => {
         const r = payload.new as Row | undefined
         if (r?.id) putRow(r)
       })
       .subscribe(st => { if (st === 'SUBSCRIBED') void fetchAll() })
-    return () => { void sb.removeChannel(ch) }
+    // 안전망: 화면이 다시 보일 때 + 보이는 동안 15초마다 다시 받기(실시간이 끊겨도 판이 멈춰 보이지 않게)
+    const onVis = () => { if (!document.hidden) void fetchAll() }
+    document.addEventListener('visibilitychange', onVis)
+    const poll = setInterval(onVis, 15_000)
+    return () => { void sb.removeChannel(ch); document.removeEventListener('visibilitychange', onVis); clearInterval(poll) }
   }, [fetchAll, putRow])
 
   // 내가 참가한 판만
