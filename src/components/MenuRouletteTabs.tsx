@@ -65,7 +65,7 @@ export default function MenuRouletteTabs() {
         <div className="mb-3 flex flex-shrink-0 items-center gap-2 rounded-xl bg-[#FFEDD5] px-3 py-2">
           <span className="animate-bounce text-[18px] leading-none">🎲</span>
           <p className="min-w-0 flex-1 text-[13px] font-bold text-[#7C2D12]">
-            {displayName(members.find(m => m.id === invite.host)) || '누군가'}님이 회사 한 바퀴 판을 열었어요! <span className="font-semibold text-[#C2410C]">· {invite.count}명{invites.length > 1 ? ` · 외 ${invites.length - 1}판` : ''}</span>
+            {displayName(members.find(m => m.id === invite.host)) || '누군가'}님이 {invite.title ? `「${invite.title}」` : '회사 한 바퀴'} 판을 열었어요! <span className="font-semibold text-[#C2410C]">· {invite.count}명{invites.length > 1 ? ` · 외 ${invites.length - 1}판` : ''}</span>
           </p>
           <button type="button" onClick={() => joinInvite(invite.id)} className="flex-shrink-0 rounded-lg bg-[#F97316] px-3 py-1.5 text-[12.5px] font-extrabold text-white hover:bg-[#EA580C]">들어가기</button>
           <button type="button" onClick={() => dismiss(invite.id)} aria-label="알림 닫기" className="flex-shrink-0 px-1 text-[14px] text-[#C2410C] hover:text-[#7C2D12]">✕</button>

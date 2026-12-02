@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CARDS, badgeFrom, LAPS, NIGHT, N_TILES, SALARY, START_CASH, TILES, TRIP, act, assetParts, assets, autoAct, canAct, FX_KEEP, newFx, current, isStale, newBoard, payHistory, tollOf, tollStats, workMsBetween, type BoardState } from './companyBoard'
+import { CARDS, badgeFrom, LAPS, NIGHT, VACATION, N_TILES, SALARY, START_CASH, TILES, TRIP, act, assetParts, assets, autoAct, canAct, FX_KEEP, newFx, current, isStale, newBoard, payHistory, tollOf, tollStats, workMsBetween, type BoardState } from './companyBoard'
 
 const T0 = Date.UTC(2026, 11, 1, 1, 0) // 2026-12-01(화) 10:00 KST
 const ids = ['a', 'b', 'c']
@@ -332,5 +332,48 @@ describe('회사 한 바퀴 · Codex 리뷰 R2(2026-12-02)', () => {
     expect(twice).toBe(once) // 두 번째 사기는 무시
     expect(current(twice).id).toBe('a')
     expect(twice.players[0].cash).toBe(START_CASH - 120)
+  })
+})
+
+describe('회사 한 바퀴 · 야근·연차 안내(2026-12-02)', () => {
+  it('야근에 걸리면 누른 사람 화면에도 보이는 rest(land) 연출', () => {
+    const s = act(newBoard(['a', 'b'], T0), 'a', { kind: 'roll', d1: NIGHT - 1, d2: 1 }, T0)
+    expect(s.fx!.ev.some(e => e.k === 'rest' && e.id === 'a' && e.why === 'night' && e.when === 'land')).toBe(true)
+    expect(s.fx!.ev.some(e => e.k === 'say' && e.text.includes('야근'))).toBe(false) // 숨겨지는 say 로 두지 않는다
+    expect(s.players[0].rest).toBe('night')
+  })
+  it('2명 판: 상대가 쉬면 내 동작 연출에 rest(skip, next=나)가 붙고 이유가 남는다', () => {
+    let s = newBoard(['a', 'b'], T0)
+    s.players[0].pos = VACATION - 2
+    s = act(s, 'a', { kind: 'roll', d1: 1, d2: 1 }, T0) // a 연차
+    expect(s.players[0].pass).toBe(1)
+    s = act(s, 'b', { kind: 'roll', d1: 1, d2: 2 }, T0) // b 대회의실 쪽(3칸)
+    if (s.phase === 'buy') s = act(s, 'b', { kind: 'pass' }, T0)
+    expect(current(s).id).toBe('b')
+    expect(s.fx!.ev).toContainEqual({ k: 'rest', id: 'a', why: 'vacation', when: 'skip', next: 'b' })
+    expect(s.players[0].rest).toBeUndefined()
+  })
+  it('방제는 앞뒤 공백을 빼고 20자까지', () => {
+    expect(newBoard(['a', 'b'], T0, 3, '  점심   내기 ').title).toBe('점심 내기')
+    expect(newBoard(['a', 'b'], T0, 3, 'x'.repeat(30)).title).toHaveLength(20)
+    expect(newBoard(['a', 'b'], T0).title).toBeUndefined()
+  })
+})
+
+describe('회사 한 바퀴 · Codex R1(2026-12-02)', () => {
+  it('R1-5 예전 판(rest 없음) 연차 칸에서 쉬면 연차로, 근거 없으면 이유 없이', () => {
+    let s = newBoard(['a', 'b'], T0)
+    s.players[1] = { ...s.players[1], pos: VACATION, skip: 1 } // 예전 판: rest 칸 없음
+    s.players[0].pos = 3
+    s = act(s, 'a', { kind: 'roll', d1: 1, d2: 1 }, T0) // 5 대회의실
+    if (s.phase === 'buy') s = act(s, 'a', { kind: 'pass' }, T0)
+    expect(s.fx!.ev).toContainEqual({ k: 'rest', id: 'b', why: 'vacation', when: 'skip', next: 'a' })
+    let t = newBoard(['a', 'b'], T0)
+    t.players[1] = { ...t.players[1], pos: 2, skip: 1 }
+    t = act(t, 'a', { kind: 'roll', d1: 1, d2: 2 }, T0)
+    if (t.phase === 'buy') t = act(t, 'a', { kind: 'pass' }, T0)
+    const e = t.fx!.ev.find(x => x.k === 'rest')
+    expect(e).toMatchObject({ k: 'rest', id: 'b', when: 'skip' })
+    expect(e && 'why' in e).toBe(false)
   })
 })

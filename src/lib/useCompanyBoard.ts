@@ -8,19 +8,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { sharedChannel } from '@/lib/realtimeHub'
+import { liveSend, liveSubscribe, liveView, type Presence } from '@/lib/boardLive'
 import { useMembers } from '@/lib/useMembers'
 import { useCurrentMember } from '@/lib/useCurrentMember'
 import { displayName } from '@/lib/members'
 import { getServerOffset } from '@/lib/serverClock'
 import { act, autoAct, badgeFrom, canAct, isStale, newBoard, type Action, type BoardState } from '@/lib/companyBoard'
 
-type Row = { id: number; state: BoardState; version: number; ended_at: string | null; created_by?: string | null; local?: boolean } // local = 내가 화면에 먼저 반영한 값(저장 응답 전)
+type Row = { id: number; state: BoardState; version: number; ended_at: string | null; created_by?: string | null; created_at?: string; local?: boolean } // local = 내가 화면에 먼저 반영한 값(저장 응답 전)
 // 서버에서 온 값이 지금 화면 값을 덮어도 되는지 — 더 옛 버전, 또는 내가 먼저 반영한 값과 같은 버전(= 반영 전 상태)이면 안 덮는다
 const keepCur = (cur: Row | undefined, r: Row) => !!cur && (cur.version > r.version || (!!cur.local && !r.local && cur.version >= r.version))
 const PALETTE = ['#3B82F6', '#EF4444', '#10B981', '#F59E0B', '#EC4899', '#14B8A6', '#F97316', '#64748B']
 export const MAX_ACTIVE_GAMES = 2 // 진행 중인 판은 동시에 2개까지(2026-12-01, company_board_delete_limit.sql)
 const RECENT_MS = 7 * 86400_000
-const COLS = 'id, state, version, ended_at, created_by'
+const COLS = 'id, state, version, ended_at, created_by, created_at'
 // 판 위 얼굴에 쓰는 짧은 이름(2026-12-01 사용자 지정). 이름 대신 멤버 id로 — 없으면 별명에서 자동(badgeFrom)
 const BADGE: Record<string, string> = {
   '3cbb4fe6-d831-4385-b125-8ebe624c7dd4': '특그',
@@ -152,6 +153,39 @@ export function useCompanyBoard() {
     }
   }, [fetchAll, putRow, dropRow])
 
+  // 생중계(boardLive): 저장된 행을 바로 받고, 상대가 주사위 흔드는 순간·누가 어느 판을 보는지
+  const [presence, setPresence] = useState<Presence>({})
+  const [rolling, setRolling] = useState<Record<number, { by: string; at: number; v: number }>>({})
+  useEffect(() => {
+    if (!me?.id) return
+    return liveSubscribe(me.id, e => {
+      if ('row' in e) {
+        // 생중계 행은 "미리 보기"로만(Codex R1-1): 화면에 먼저 보여 주되 저장 바탕(serverRows)에는 넣지 않고(local),
+        // 곧바로 DB 에서 그 판을 다시 받아 확정 행으로 덮는다 — 이상한 값·높은 가짜 버전이 와도 DB 값이 이긴다
+        const r = e.row as Row
+        const known = serverRows.current.get(r.id)?.version ?? 0
+        if (r.version <= known || touched.current.get(r.id)?.del) return
+        putRow({ ...r, local: true })
+        setRolling(m => (m[r.id] && r.version > m[r.id].v ? Object.fromEntries(Object.entries(m).filter(([k]) => Number(k) !== r.id)) : m))
+        // 다시 받기가 실패하거나 비면(지워짐 등) 마지막 확정 행으로 되돌린다(Codex R2-2)
+        const back = () => { const k = serverRows.current.get(r.id); if (k) restore(k); else setRows(list => list.filter(x => !(x.id === r.id && x.local))) }
+        void createClient().from('company_board_games').select(COLS).eq('id', r.id).maybeSingle()
+          .then(({ data }) => { if (data) restore(data as Row); else back() }, back)
+      } else if ('rolling' in e) {
+        const v = e.rolling.v ?? serverRows.current.get(e.rolling.gid)?.version ?? 0
+        setRolling(m => ({ ...m, [e.rolling.gid]: { by: e.rolling.by, at: e.rolling.at, v } }))
+      } else setPresence(e.presence)
+    })
+  }, [me?.id, putRow, restore])
+  // 흔들기 표시는 받은 때부터 4초 뒤 저절로 끝(저장이 실패했거나 행을 놓쳤을 때) — 판마다 따로, 가장 먼저 끝나는 것에 맞춰(Codex R1-3)
+  useEffect(() => {
+    const list = Object.values(rolling)
+    if (!list.length) return
+    const next = Math.min(...list.map(x => x.at)) + 4000
+    const t = setTimeout(() => setRolling(m => Object.fromEntries(Object.entries(m).filter(([, x]) => Date.now() - x.at < 4000))), Math.max(0, next - Date.now()) + 20)
+    return () => clearTimeout(t)
+  }, [rolling])
+
   // 내가 참가한 판만 — 끝난 판은 목록에서 뺀다(2026-12-02). 지금 보고 있는 판은 끝나도 닫을 때까지 남긴다(결과 보기)
   const myId = me?.id ?? null
   const [hold, setHold] = useState<number | null>(null) // 판 창으로 보고 있는 판 — 끝나도 창을 닫을 때까지 목록에 남긴다(Codex R2-7: 목록에서 고르기만 한 판은 아님)
@@ -192,7 +226,7 @@ export function useCompanyBoard() {
     setBusy(true)
     const { data, error: e } = await createClient().rpc('company_board_commit', { p_id: cur.id, p_version: cur.version, p_state: next, p_over: next.phase === 'over' })
     setBusy(false)
-    if (!e && data) { putRow(data as Row); return (data as Row).version }
+    if (!e && data) { putRow(data as Row); liveSend('row', data as Row); return (data as Row).version }
     setError(e?.message?.includes('CONFLICT') ? '다른 화면에서 먼저 움직였어요 — 최신 판으로 맞췄어요' : '저장에 실패했어요 — 다시 시도해 주세요')
     await repair(id)
     return null
@@ -220,16 +254,17 @@ export function useCompanyBoard() {
   }, [me, game, commit, nameOf, putRow])
 
   // 고른 멤버로 새 판(나는 꼭 포함)
-  const newGame = useCallback(async (ids: string[], laps: number) => {
+  const newGame = useCallback(async (ids: string[], laps: number, title = '') => {
     if (!me) return
     const set = [...new Set([me.id, ...ids])]
     if (set.length < 2) { setError('2명 이상이어야 시작할 수 있어요'); return }
     const order = [...set].sort(() => Math.random() - 0.5)
     setBusy(true)
-    const { data, error: e } = await createClient().rpc('company_board_new', { p_state: newBoard(order, now(), laps) })
+    const { data, error: e } = await createClient().rpc('company_board_new', { p_state: newBoard(order, now(), laps, title) })
     setBusy(false)
     if (e) { setError(e.message.includes('TOO_MANY') ? `판은 동시에 ${MAX_ACTIVE_GAMES}개까지예요` : '새 판을 만들지 못했어요'); await fetchAll(); return }
     putRow(data as Row)
+    liveSend('row', data as Row)
     setPicked((data as Row).id)
   }, [me, fetchAll, putRow])
 
@@ -257,10 +292,17 @@ export function useCompanyBoard() {
   // 고른 판이 목록에서 사라짐(지워짐) — 판 창이 다른 판으로 바뀌지 않게 알려 준다
   const pickedGone = picked != null && loaded && !rows.some(r => r.id === picked)
 
+  // 주사위 흔들기 시작을 상대에게(저장 전)
+  const startRoll = useCallback(() => { if (me && game) liveSend('rolling', { gid: game.id, by: me.id, v: game.version }) }, [me, game])
+  const roll = game ? rolling[game.id] : undefined
+  const rollingBy = roll && game && roll.v === game.version ? roll.by : null
+  const info = (r: Row) => ({ title: r.state.title ?? null, createdAt: r.created_at ?? null, host: r.created_by ?? null })
+
   return {
-    pickedGone,
-    games: mine.map(r => ({ id: r.id, state: r.state, ended: !!r.ended_at, host: r.created_by ?? null })),
-    others: others.map(r => ({ id: r.id, state: r.state, host: r.created_by ?? null })), isLead,
+    pickedGone, presence, rollingBy, startRoll, setViewing: liveView,
+    games: mine.map(r => ({ id: r.id, state: r.state, ended: !!r.ended_at, ...info(r) })),
+    others: others.map(r => ({ id: r.id, state: r.state, ...info(r) })), isLead,
+    info: game ? info(game) : null,
     gameId: game?.id ?? null, pick: setPicked, hold: setHold,
     state: game?.state ?? null, ended: !!game?.ended_at,
     canCreate: activeCount < MAX_ACTIVE_GAMES,

@@ -6,7 +6,7 @@
 // - 24칸 한 바퀴(모서리 4: 출발·야근·연차·출장 / 깜짝 카드 4 / 사내 장소 16 = 8구역×2칸)
 // - 내 차례: 주사위 2개 굴리기 → 이동 → 칸 효과. 빈 장소면 살지 말지, 내 장소면(산 직후 포함) 투자, 남의 장소면 통행료
 // - 투자(2026-11-30): 내 땅에 금액을 골라 넣으면 통행료가 투자금 × 2만큼 오른다(한 칸 투자 합계는 그 땅 값까지)
-// - 판은 멤버를 골라 여러 개 동시에(최대 5판) — 참가자만 그 판에 쓸 수 있다
+// - 판은 멤버를 골라 여러 개 동시에(진행 중 2판까지 — company_board_delete_limit.sql) — 참가자만 그 판에 쓸 수 있다
 // - 출발을 지나면 월급 +200. 같은 구역 2칸을 다 가지면 통행료 2배
 // - 판 끝(2026-12-01): ① 파산 — 4명 이상이면 2명, 3명 이하면 1명이 파산하는 순간 ② 바퀴 — 누군가 정한 바퀴(3·5·7, 판 만들 때)를 다 돈 순간
 //   → 남은 사람 중 자산(현금 + 가진 장소 값 + 투자금) 1위 우승
@@ -91,7 +91,8 @@ export function tollStats(s: BoardState) {
 }
 export const upgradeCost = (price: number) => Math.round(price * 0.5 / 10) * 10
 
-export type BPlayer = { id: string; pos: number; cash: number; laps: number; skip: number; out: boolean; pass: number } // pass = 통행료 면제권 수
+export type BPlayer = { id: string; pos: number; cash: number; laps: number; skip: number; out: boolean; pass: number; rest?: Rest } // pass = 통행료 면제권 수, rest = 쉬는 이유(skip 있을 때)
+export type Rest = 'night' | 'vacation'
 export type Owner = { id: string; lv: number; inv?: number } // inv = 투자금 합계
 export type Phase = 'roll' | 'buy' | 'trip' | 'over'
 export type Pay = { from: string; to: string; amount: number; tile: number; t?: number }
@@ -104,7 +105,10 @@ export type Fx =
   | { k: 'card'; id: string; emoji: string; text: string }
   | { k: 'pay'; pay: Pay }
   | { k: 'say'; text: string }
+  // 야근·연차(2026-12-02): land = 걸림(다음 차례 쉼) · skip = 이번 차례를 건너뜀(next = 대신 굴릴 사람). 누른 사람 화면에도 크게 보인다
+  | { k: 'rest'; id: string; why?: Rest; when: 'land' | 'skip'; next?: string } // why 없음 = 이유를 모르는 예전 판
 export type BoardState = {
+  title?: string // 방제(2026-12-02) — 판을 만들 때 정함, 없으면 화면이 '만든 사람 판'
   players: BPlayer[]
   turn: number // players 인덱스
   owners: Record<number, Owner>
@@ -137,8 +141,11 @@ export const bustGoal = (s: BoardState) => (s.players.length >= 4 ? 2 : 1)
 export const bustCount = (s: BoardState) => s.players.filter(p => p.out).length
 export const PAYS_MAX = 300
 
-export function newBoard(ids: string[], now: number, laps = LAPS): BoardState {
+export const TITLE_MAX = 20
+export function newBoard(ids: string[], now: number, laps = LAPS, title = ''): BoardState {
+  const t = title.replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX)
   return {
+    ...(t ? { title: t } : {}),
     laps: LAP_CHOICES.includes(laps) ? laps : LAPS, fx: { seq: 0, by: null, ev: [] },
     players: ids.map(id => ({ id, pos: 0, cash: START_CASH, laps: 0, skip: 0, out: false, pass: 0 })),
     turn: 0, owners: {}, phase: 'roll', dice: null, turnSince: now, log: [{ t: now, text: '🎲 새 판 시작! 출근 칸에서 출발' }], winner: null, round: 0, pays: [],
@@ -153,7 +160,19 @@ const say = (s: BoardState, now: number, text: string, pay?: Pay, card?: CardPop
   else if (card) fx(s, { k: 'card', id: card.who, emoji: card.emoji, text: card.text })
   else if (!text.startsWith('🎲 ')) fx(s, { k: 'say', text })
 }
+// 소식은 로그에만(연출은 따로 넣을 때)
+const note = (s: BoardState, now: number, text: string) => { s.log = [...s.log, { t: now, text }].slice(-LOG_MAX) }
+// 야근·연차에 걸림 — 다음 차례 한 번 쉼(연차는 면제권 +1)
+function rest(s: BoardState, p: BPlayer, why: Rest, now: number, name: (id: string) => string) {
+  p.skip = 1
+  p.rest = why
+  if (why === 'vacation') p.pass += 1
+  note(s, now, why === 'night' ? `🌙 ${name(p.id)} 야근 — 다음 차례 한 번 쉼` : `🏖 ${name(p.id)} 연차 — 한 번 쉬고 통행료 면제권 +1`)
+  fx(s, { k: 'rest', id: p.id, why, when: 'land' })
+}
 export const current = (s: BoardState) => s.players[s.turn]
+// 쉬는 이유 — 새 판은 p.rest, 예전 판(rest 없음)은 서 있는 칸으로 짐작, 그래도 모르면 null(Codex R1-5)
+export const restWhy = (p: BPlayer): Rest | null => p.rest ?? (p.pos === NIGHT ? 'night' : p.pos === VACATION ? 'vacation' : null)
 export const monopoly = (s: BoardState, group: number, id: string) =>
   TILES.every((t, i) => t.group !== group || s.owners[i]?.id === id)
 // 자산 = 현금 + 가진 장소 값(땅값 + 예전 판 꾸미기) + 투자금 — 순위·우승 기준(2026-12-01 화면에도 이 합계를 보인다)
@@ -201,7 +220,7 @@ function moveSteps(s: BoardState, p: BPlayer, n: number, now: number, name: (id:
 function moveTo(s: BoardState, p: BPlayer, to: number, now: number, name: (id: string) => string, effect = true) {
   fx(s, { k: 'move', id: p.id, to, how: (p.pos - to + N_TILES) % N_TILES <= 3 ? 'back' : 'jump' })
   p.pos = to
-  if (to === NIGHT) { p.skip = 1; say(s, now, `🌙 ${name(p.id)} 야근 — 다음 차례 한 번 쉼`); return }
+  if (to === NIGHT) { rest(s, p, 'night', now, name); return }
   if (effect) land(s, p, now, name)
   else if (TILES[to].kind === 'place') land(s, p, now, name)
 }
@@ -209,8 +228,8 @@ function land(s: BoardState, p: BPlayer, now: number, name: (id: string) => stri
   const t = TILES[p.pos]
   switch (t.kind) {
     case 'start': return
-    case 'night': p.skip = 1; say(s, now, `🌙 ${name(p.id)} 야근 — 다음 차례 한 번 쉼`); return
-    case 'vacation': p.skip = 1; p.pass += 1; say(s, now, `🏖 ${name(p.id)} 연차 — 한 번 쉬고 통행료 면제권 +1`); return
+    case 'night': rest(s, p, 'night', now, name); return
+    case 'vacation': rest(s, p, 'vacation', now, name); return
     case 'trip': s.phase = 'trip'; say(s, now, `🛫 ${name(p.id)} 출장 — 가고 싶은 칸을 고르세요`); return
     case 'card': {
       const c = CARDS[Math.floor(cardRnd(s, p) * CARDS.length)]
@@ -282,13 +301,16 @@ function nextTurn(s: BoardState, now: number, name: (id: string) => string) {
   s.dice = null
   // 쉬어야 하는 사람은 한 번씩 건너뛰고, 실제로 굴릴 사람을 찾을 때까지 돈다(모두 쉬어야 할 때 한 바퀴로 끝나 차례가 꼬이지 않게 — Codex R1-2)
   // 한 사람의 skip 은 최대 1이라 세 바퀴면 충분하다
+  const rested: BPlayer[] = []
   for (let k = 0; k < s.players.length * 3; k++) {
     s.turn = (s.turn + 1) % s.players.length
     const p = s.players[s.turn]
     if (p.out) continue
-    if (p.skip > 0) { p.skip -= 1; say(s, now, `😴 ${name(p.id)} 이번 차례는 쉼`); continue }
+    if (p.skip > 0) { p.skip -= 1; rested.push(p); note(s, now, `😴 ${name(p.id)} 이번 차례는 쉼`); continue }
     break
   }
+  // 쉰 사람마다 크게 알린다 — 2명 판이면 방금 한 사람이 "한 번 더"(예전엔 누른 사람 화면에서 이 소식이 숨겨져 같은 플레이를 또 하는 것처럼 보였다)
+  for (const p of rested) { const why = restWhy(p); fx(s, { k: 'rest', id: p.id, ...(why ? { why } : {}), when: 'skip', next: current(s).id }); if (!p.skip) delete p.rest }
   s.turnSince = now
 }
 

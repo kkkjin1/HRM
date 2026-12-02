@@ -8,8 +8,8 @@ import { createClient } from '@/lib/supabase/client'
 import { useCurrentMember } from '@/lib/useCurrentMember'
 import { sharedChannel } from '@/lib/realtimeHub'
 
-export type BoardInvite = { id: number; host: string; count: number }
-type InviteRow = { id: number; created_by: string | null; created_at: string; ended_at: string | null; state: { players?: { id: string }[] } }
+export type BoardInvite = { id: number; host: string; count: number; title: string | null }
+type InviteRow = { id: number; created_by: string | null; created_at: string; ended_at: string | null; state: { players?: { id: string }[]; title?: string } }
 
 const SEEN_KEY = 'hrm_board_seen_invites'
 const RECENT_MS = 3 * 86400_000
@@ -27,7 +27,7 @@ export function useBoardInvites() {
       if (r.ended_at || !r.created_by || r.created_by === myId) return null
       if (!r.state?.players?.some(p => p.id === myId)) return null
       if (Date.now() - Date.parse(r.created_at) > RECENT_MS || readSeen().includes(r.id)) return null
-      return { id: r.id, host: r.created_by, count: r.state.players.length }
+      return { id: r.id, host: r.created_by, count: r.state.players.length, title: r.state.title ?? null }
     }
     const add = (list: BoardInvite[]) => setInvites(prev => [...list.filter(x => !prev.some(p => p.id === x.id)), ...prev].sort((a, b) => b.id - a.id))
     const sb = createClient()
