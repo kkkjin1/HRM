@@ -216,7 +216,8 @@ function land(s: BoardState, p: BPlayer, now: number, name: (id: string) => stri
       const c = CARDS[Math.floor(cardRnd(s, p) * CARDS.length)]
       say(s, now, `🎁 ${name(p.id)} 깜짝 카드: ${c.emoji} ${c.text}`, undefined, { emoji: c.emoji, text: c.text, who: p.id })
       c.apply(s, p, now, name)
-      settle(s, p, now, name)
+      // 생일 카드처럼 다른 사람 돈이 빠지는 카드도 있다 — 뽑은 사람부터, 돈이 마이너스가 된 사람 모두 파산 처리(Codex R1-1)
+      settleAll(s, p, now, name)
       return
     }
     case 'place': {
@@ -247,12 +248,25 @@ function cardRnd(s: BoardState, p: BPlayer) {
 // 돈이 마이너스면 파산 — 장소는 다시 빈 칸으로
 const canInvest = (p: BPlayer, t: Tile, o: Owner) => !!t.price && p.cash >= INVEST_STEPS[0] && investRoom(t.price, o) >= INVEST_STEPS[0]
 
-function settle(s: BoardState, p: BPlayer, now: number, name: (id: string) => string) {
-  if (p.cash >= 0 || p.out) return
+function bust(s: BoardState, p: BPlayer, now: number, name: (id: string) => string) {
+  if (p.cash >= 0 || p.out) return false
   p.out = true
   for (const [k, o] of Object.entries(s.owners)) if (o.id === p.id) delete s.owners[Number(k)]
   say(s, now, `💥 ${name(p.id)} 파산… 장소가 모두 빈 칸이 됐어요`)
+  return true
+}
+const endIfBust = (s: BoardState, now: number, name: (id: string) => string) => {
   if (bustCount(s) >= bustGoal(s) || s.players.filter(x => !x.out).length <= 1) finish(s, now, name, `💥 파산 ${bustCount(s)}명`)
+}
+function settle(s: BoardState, p: BPlayer, now: number, name: (id: string) => string) {
+  if (bust(s, p, now, name)) endIfBust(s, now, name)
+}
+// 여러 사람 돈이 한꺼번에 빠질 때(생일 카드): 마이너스인 사람을 모두 파산시킨 뒤 판 끝을 한 번만 본다
+// — 한 명씩 보면 먼저 끝난 판에서 돈이 마이너스인 사람이 우승할 수 있다
+function settleAll(s: BoardState, first: BPlayer, now: number, name: (id: string) => string) {
+  let any = bust(s, first, now, name)
+  for (const q of s.players) if (q !== first && bust(s, q, now, name)) any = true
+  if (any) endIfBust(s, now, name)
 }
 function finish(s: BoardState, now: number, name: (id: string) => string, why = '') {
   if (s.phase === 'over') return
@@ -266,7 +280,9 @@ function nextTurn(s: BoardState, now: number, name: (id: string) => string) {
   if (s.phase === 'over') return
   s.phase = 'roll'
   s.dice = null
-  for (let k = 0; k < s.players.length; k++) {
+  // 쉬어야 하는 사람은 한 번씩 건너뛰고, 실제로 굴릴 사람을 찾을 때까지 돈다(모두 쉬어야 할 때 한 바퀴로 끝나 차례가 꼬이지 않게 — Codex R1-2)
+  // 한 사람의 skip 은 최대 1이라 세 바퀴면 충분하다
+  for (let k = 0; k < s.players.length * 3; k++) {
     s.turn = (s.turn + 1) % s.players.length
     const p = s.players[s.turn]
     if (p.out) continue
@@ -300,13 +316,13 @@ function actCore(prev: BoardState, id: string, a: Action, now: number, name: (id
   }
   if (a.kind === 'buy' && s.phase === 'buy') {
     const t = TILES[p.pos], o = s.owners[p.pos]
-    if (!o && p.cash >= t.price!) {
-      p.cash -= t.price!
-      const mine: Owner = { id: p.id, lv: 0, inv: 0 }
-      s.owners[p.pos] = mine
-      say(s, now, `🏷 ${name(p.id)} ${t.emoji} ${t.name} 구입 (${t.price})`)
-      if (canInvest(p, t, mine)) return s // 산 김에 바로 투자할지 고르기(같은 'buy' 단계)
-    }
+    // 살 수 없는 칸(이미 주인이 있음·돈 부족)의 '사기'는 무시 — 예전엔 넘기기로 처리돼 사기를 두 번 누르면 투자 기회가 사라졌다(Codex R2-1)
+    if (o || !t.price || p.cash < t.price) return prev
+    p.cash -= t.price
+    const mine: Owner = { id: p.id, lv: 0, inv: 0 }
+    s.owners[p.pos] = mine
+    say(s, now, `🏷 ${name(p.id)} ${t.emoji} ${t.name} 구입 (${t.price})`)
+    if (canInvest(p, t, mine)) return s // 산 김에 바로 투자할지 고르기(같은 'buy' 단계)
     nextTurn(s, now, name)
     return s
   }

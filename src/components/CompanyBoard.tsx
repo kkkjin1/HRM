@@ -26,18 +26,19 @@ export default function CompanyBoard({ focusId = null }: { focusId?: number | nu
   useEffect(() => {
     if (!focusReady || focusId == null) return
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 판 목록을 받은 뒤 한 번만 고른다
-    setFocused(focusId); g.pick(focusId); setOpen(true)
+    setFocused(focusId); g.pick(focusId); g.hold(focusId); setOpen(true)
   }, [focusReady, focusId, g])
   // 모달을 연 동안엔 그 판에 고정, 닫으면 다시 "내 차례인 판 먼저"
-  const openBoard = () => { g.pick(g.gameId); setOpen(true) }
-  const closeBoard = () => { setOpen(false); g.pick(null) }
+  // 판 창으로 보는 판은 끝나도 창을 닫을 때까지 결과를 보여 준다(hold)
+  const openBoard = () => { g.pick(g.gameId); g.hold(g.gameId); setOpen(true) }
+  const closeBoard = () => { setOpen(false); g.pick(null); g.hold(null) }
   // 보던 판이 지워지면(방장·팀장) 다른 판으로 슬쩍 바뀌지 않게 창을 닫고 알린다
   const [gone, setGone] = useState(false)
   const viewingGone = open && g.loaded && (g.pickedGone || g.gameId == null)
   useEffect(() => {
     if (!viewingGone) return
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 보던 판이 사라진 걸 안 뒤 한 번 닫는다
-    setOpen(false); setGone(true); g.pick(null)
+    setOpen(false); setGone(true); g.pick(null); g.hold(null)
   }, [viewingGone, g])
   if (!g.loaded) return <div className="h-[220px] w-full rounded-xl bg-[#F4F4F1]" />
   const goneNote = gone && <p className="text-center text-[12px] font-bold text-[#A8A29E]">보던 판이 지워졌어요</p>
@@ -136,12 +137,12 @@ export default function CompanyBoard({ focusId = null }: { focusId?: number | nu
           const other = g.games.findIndex(x => x.id !== g.gameId && !x.ended && !!g.meId && canAct(x.state, g.meId))
           return other >= 0 && (
             <div className="mb-2 flex justify-center">
-              <button type="button" onClick={() => g.pick(g.games[other].id)} className="rounded-full bg-[#FFEDD5] px-3 py-1 text-[12px] font-bold text-[#C2410C] hover:bg-[#FED7AA]">🎲 판 {g.games.length - other}도 내 차례예요 → 가기</button>
+              <button type="button" onClick={() => { g.pick(g.games[other].id); g.hold(g.games[other].id) }} className="rounded-full bg-[#FFEDD5] px-3 py-1 text-[12px] font-bold text-[#C2410C] hover:bg-[#FED7AA]">🎲 판 {g.games.length - other}도 내 차례예요 → 가기</button>
             </div>
           )
         })()}
         <CompanyBoardView key={g.gameId} s={g.state} meId={g.meId ?? ''} people={g.people} onAct={g.onAct} busy={g.busy}
-          onNewGame={g.ended && g.canCreate ? () => { setOpen(false); setPicking(true) } : undefined} />
+          onNewGame={g.ended && g.canCreate ? () => { closeBoard(); setPicking(true) } : undefined} />
       </CompanyBoardModal>
     </div>
   )

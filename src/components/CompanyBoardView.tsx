@@ -39,12 +39,15 @@ const TIER = [
 type Show = { dice?: [number, number]; card?: { id: string; emoji: string; text: string }; pay?: Pay; say?: string }
 const posOf = (st: BoardState) => Object.fromEntries(st.players.map(p => [p.id, p.pos])) as Record<string, number>
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+const sigOf = (f?: { ev: Fx[] } | null) => (f ? JSON.stringify(f.ev) : '')
 function useFxPlayer(s: BoardState, meId: string) {
   const [shown, setShown] = useState<Record<string, number>>(() => posOf(s))
   const [show, setShow] = useState<Show>({})
   const [playing, setPlaying] = useState(false)
   const latest = useRef(s)
   const seen = useRef(s.fx?.seq ?? 0)
+  // 마지막으로 본 연출의 내용 — 같은 번호인데 내용이 다르면(내 미리보기와 다른 동작이 확정됨) 그 번호부터 다시 보여 준다(Codex R3-3)
+  const seenSig = useRef(sigOf(s.fx))
   const queue = useRef<Fx[][]>([])
   const running = useRef(false)
   const shownRef = useRef(shown)
@@ -88,10 +91,16 @@ function useFxPlayer(s: BoardState, meId: string) {
   useEffect(() => {
     latest.current = s
     const seq = s.fx?.seq ?? 0
-    if (seq > seen.current && s.fx) {
-      // 놓친 동작까지 차례로(2026-12-02) — 모바일이 백그라운드에서 돌아와 한꺼번에 받아도 상대 움직임이 다 보이게(너무 밀렸으면 최근 3개만)
-      const fresh = newFx(s, seen.current).slice(-3)
+    const list = s.fxLog?.length ? s.fxLog : s.fx ? [s.fx] : []
+    const atSeen = list.find(f => f.seq === seen.current)
+    const from = atSeen && sigOf(atSeen) !== seenSig.current ? seen.current - 1 : seen.current
+    if (seq > from && s.fx) {
+      // 놓친 동작까지 차례로(2026-12-02) — 모바일이 백그라운드에서 돌아와 한꺼번에 받아도 상대 움직임이 다 보이게.
+      // 빠진 동작 없이 이어지고(첫 seq = 본 seq + 1) 4개 이하일 때만 다시 보여 주고, 아니면 연출 없이 바로 지금 자리로(Codex R2-4 — 중간부터 보여 주면 말이 엉뚱한 칸에서 걷는다)
+      const all = newFx(s, from)
+      const fresh = all.length && all[0].seq === from + 1 && all.length <= 4 ? all : []
       seen.current = seq
+      seenSig.current = sigOf(s.fx)
       let added = false
       for (const f of fresh) {
         // 내가 누른 동작의 글 소식(구입·투자 등)은 내 화면에선 건너뛴다 — 1.7초 기다리지 않고 바로 다음 선택(사고 → 투자)
@@ -104,7 +113,7 @@ function useFxPlayer(s: BoardState, meId: string) {
         return
       }
     }
-    seen.current = Math.max(seen.current, seq)
+    if (seq >= seen.current) { seen.current = seq; seenSig.current = sigOf(s.fx) }
     // 새 연출이 없는데 자리가 다르면(연출 없는 이전 판·충돌 뒤 다시 받음) 바로 맞춘다
     if (!running.current && s.players.some(p => shownRef.current[p.id] !== p.pos)) {
       shownRef.current = posOf(s)

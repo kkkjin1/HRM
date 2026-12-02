@@ -266,3 +266,71 @@ describe('회사 한 바퀴 · 놓친 연출 따라잡기(fxLog)', () => {
     expect(newFx(s, 4)).toEqual([])
   })
 })
+
+describe('회사 한 바퀴 · Codex 리뷰 R1(2026-12-02)', () => {
+  it('R1-1 생일 카드로 상대 현금이 음수가 되면 상대도 파산(장소 반납·판 끝)', () => {
+    const birthday = CARDS.findIndex(c => c.emoji === '🎂')
+    const cardTile = TILES.findIndex(t => t.kind === 'card')
+    // 카드 칸에서 생일 카드가 나오는 a 의 id 를 찾는다(카드는 round·id·칸으로 정해진다)
+    let id = ''
+    for (let i = 0; i < 5000 && !id; i++) {
+      const s0 = newBoard([`p${i}`, 'b'], T0)
+      const n = act(s0, `p${i}`, { kind: 'roll', d1: 1, d2: cardTile - 1 }, T0)
+      if (n.log.some(l => l.text.includes('🎂'))) id = `p${i}`
+    }
+    expect(id).not.toBe('')
+    expect(birthday).toBeGreaterThanOrEqual(0)
+    let s = newBoard([id, 'b'], T0)
+    s.players[1].cash = 30
+    const placeTile = TILES.findIndex(t => t.kind === 'place')
+    s.owners[placeTile] = { id: 'b', lv: 0 }
+    s = act(s, id, { kind: 'roll', d1: 1, d2: cardTile - 1 }, T0)
+    const b = s.players.find(p => p.id === 'b')!
+    expect(b.out).toBe(true)
+    expect(s.owners[placeTile]).toBeUndefined()
+    expect(s.phase).toBe('over')
+    expect(s.winner).toBe(id)
+  })
+  it('R1-2 모두 한 번씩 쉬어야 하면 쉬는 차례를 다 쓰고 다음 사람이 굴린다', () => {
+    let s = newBoard(['a', 'b'], T0)
+    s.players[1].skip = 1
+    s = act(s, 'a', { kind: 'roll', d1: NIGHT <= 6 ? NIGHT - 1 : 6, d2: NIGHT <= 6 ? 1 : NIGHT - 6 }, T0) // a 가 야근 칸
+    expect(s.players[0].pos).toBe(NIGHT)
+    // b 한 번 쉼, a 한 번 쉼 → b 차례
+    expect(current(s).id).toBe('b')
+    expect(s.players.every(p => p.skip === 0)).toBe(true)
+  })
+})
+
+describe('회사 한 바퀴 · 동시 파산(2026-12-02)', () => {
+  it('생일 카드로 두 사람이 한꺼번에 파산해도 우승자는 남은 사람(돈이 마이너스인 사람이 우승하지 않음)', () => {
+    const cardTile = TILES.findIndex(t => t.kind === 'card')
+    let id = ''
+    for (let i = 0; i < 5000 && !id; i++) {
+      const n = act(newBoard([`p${i}`, 'b', 'c'], T0), `p${i}`, { kind: 'roll', d1: 1, d2: cardTile - 1 }, T0)
+      if (n.log.some(l => l.text.includes('🎂'))) id = `p${i}`
+    }
+    let s = newBoard([id, 'b', 'c'], T0)
+    s.players[1].cash = 10; s.players[2].cash = 20
+    s.owners[TILES.findIndex(t => t.kind === 'place')] = { id: 'b', lv: 0 } // b 는 땅이 있어 자산은 더 크다
+    s = act(s, id, { kind: 'roll', d1: 1, d2: cardTile - 1 }, T0)
+    expect(s.players.filter(p => p.out).map(p => p.id).sort()).toEqual(['b', 'c'])
+    expect(s.phase).toBe('over')
+    expect(s.winner).toBe(id)
+  })
+})
+
+describe('회사 한 바퀴 · Codex 리뷰 R2(2026-12-02)', () => {
+  it('R2-1 사기를 두 번 눌러도 한 번만 사고, 투자 고르기가 남는다', () => {
+    let s = newBoard(['a', 'b'], T0)
+    s = roll(s, 2) // 탕비실 120
+    expect(s.phase).toBe('buy')
+    const once = act(s, 'a', { kind: 'buy' }, T0)
+    expect(once.owners[2]?.id).toBe('a')
+    expect(once.phase).toBe('buy') // 투자 고르기
+    const twice = act(once, 'a', { kind: 'buy' }, T0)
+    expect(twice).toBe(once) // 두 번째 사기는 무시
+    expect(current(twice).id).toBe('a')
+    expect(twice.players[0].cash).toBe(START_CASH - 120)
+  })
+})
