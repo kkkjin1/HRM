@@ -8,6 +8,7 @@
 import { useEffect, useId, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useCurrentMember } from '@/lib/useCurrentMember'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 export type ReminderItem = { id: string; meetingId: string; meetingTitle: string; content: string; dueDate: string; overdue: boolean }
 
@@ -75,14 +76,13 @@ export function useMyActionReminders(): ReminderItem[] {
     }
 
     load()
-    const channel = supabase
-      .channel(`action-reminders-${instanceId}`)
+    const channel = sharedChannel(`action-reminders-${instanceId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'team_log_meeting_items' }, load)
       .subscribe()
 
     return () => {
       active = false
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [loaded, me, instanceId])
 

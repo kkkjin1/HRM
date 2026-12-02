@@ -9,6 +9,7 @@ import { useWidgetOpen } from '@/lib/useWidgetOpen'
 import { usePollVotes, pollOptionsOf, tally, myVoteOf, POLL_MAX_OPTIONS } from '@/lib/anonPoll'
 import AnonPollCard from '@/components/AnonPollCard'
 import { AnonPollDialog, openAnonPoll } from '@/components/AnonPollPopup'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 type ChatRow = {
   id: string
@@ -89,8 +90,7 @@ export default function AnonChat() {
       }
     }, 60_000)
 
-    const channel = supabase
-      .channel(`fun-anon-chat-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
+    const channel = sharedChannel(`fun-anon-chat-${Math.random().toString(36).slice(2)}`) // 공용 실시간 채널(realtimeHub)에 붙는다
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'anon_chat' }, payload => {
         const row = payload.new as ChatRow
         // 날짜 갱신이 안 된 다른 탭에서 어제 날짜로 잘못 보낸 메시지가 실시간으로
@@ -103,7 +103,7 @@ export default function AnonChat() {
     return () => {
       active = false
       clearInterval(dateCheckId)
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [])
 

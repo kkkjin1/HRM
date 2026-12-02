@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useCurrentMember } from '@/lib/useCurrentMember'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 export type BoardInvite = { id: number; host: string; count: number }
 type InviteRow = { id: number; created_by: string | null; created_at: string; ended_at: string | null; state: { players?: { id: string }[] } }
@@ -33,7 +34,7 @@ export function useBoardInvites() {
     void sb.from('company_board_games').select('id, created_by, created_at, ended_at, state').is('ended_at', null)
       .gt('created_at', new Date(Date.now() - RECENT_MS).toISOString()).order('id', { ascending: false }).limit(10)
       .then(({ data }) => add(((data as InviteRow[] | null) ?? []).map(take).filter((x): x is BoardInvite => !!x)))
-    const ch = sb.channel(`company-board-invite-${Math.random().toString(36).slice(2)}`) // 구독마다 새 이름(같은 이름이면 지우는 중인 채널을 돌려받아 끊김)
+    const ch = sharedChannel(`company-board-invite-${Math.random().toString(36).slice(2)}`) // 구독마다 새 이름(같은 이름이면 지우는 중인 채널을 돌려받아 끊김)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'company_board_games' }, payload => {
         const inv = take(payload.new as InviteRow)
         if (inv) add([inv])
@@ -49,7 +50,7 @@ export function useBoardInvites() {
         if (id) setInvites(prev => prev.filter(x => x.id !== id))
       })
       .subscribe()
-    return () => { void sb.removeChannel(ch) }
+    return () => { void ch.unsubscribe() }
   }, [myId])
 
   // 확인했으면 다시 안 띄운다(id 하나 또는 전부)

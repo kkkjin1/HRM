@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/client'
 import type { Play } from '@/lib/baseball'
 import type { Duel } from '@/lib/baseballDuel'
 import { currentMatch, nextStep, type Tournament } from '@/lib/baseballTournament'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 export function upsertPlay(list: Play[], p: Play) {
   return list.some(x => x.id === p.id) ? list.map(x => (x.id === p.id ? p : x)) : [...list, p]
@@ -28,8 +29,7 @@ export function useTodayPlays(today: string) {
       setLoaded(true)
     })()
 
-    const channel = supabase
-      .channel(`baseball-plays-${instanceId}`)
+    const channel = sharedChannel(`baseball-plays-${instanceId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'baseball_plays', filter: `play_date=eq.${today}` }, payload => {
         if (!active) return
         if (payload.eventType === 'DELETE') {
@@ -43,7 +43,7 @@ export function useTodayPlays(today: string) {
 
     return () => {
       active = false
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [today, instanceId])
 
@@ -108,8 +108,7 @@ export function useBonus(today: string) {
       if (!active) return
       setBonusMap(new Map(((data ?? []) as { member_id: string; extra: number }[]).map(r => [r.member_id, r.extra])))
     })
-    const channel = supabase
-      .channel(`baseball-bonus-${instanceId}`)
+    const channel = sharedChannel(`baseball-bonus-${instanceId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'baseball_bonus', filter: `play_date=eq.${today}` }, payload => {
         if (!active) return
         const row = (payload.eventType === 'DELETE' ? payload.old : payload.new) as { member_id?: string; extra?: number }
@@ -119,7 +118,7 @@ export function useBonus(today: string) {
       .subscribe()
     return () => {
       active = false
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [today, instanceId])
 
@@ -167,8 +166,7 @@ export function useDuels() {
         return next
       })
     })
-    const channel = supabase
-      .channel(`baseball-duels-${instanceId}`)
+    const channel = sharedChannel(`baseball-duels-${instanceId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'baseball_duels' }, payload => {
         if (!active) return
         if (payload.eventType === 'DELETE') {
@@ -182,7 +180,7 @@ export function useDuels() {
       .subscribe()
     return () => {
       active = false
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [instanceId])
 
@@ -208,8 +206,7 @@ export function useTournaments() {
         return next
       })
     })
-    const channel = supabase
-      .channel(`baseball-tournaments-${instanceId}`)
+    const channel = sharedChannel(`baseball-tournaments-${instanceId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'baseball_tournaments' }, payload => {
         if (!active || payload.eventType === 'DELETE') return
         const t = payload.new as Tournament
@@ -218,7 +215,7 @@ export function useTournaments() {
       .subscribe()
     return () => {
       active = false
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [instanceId])
 

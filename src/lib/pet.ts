@@ -5,6 +5,7 @@
 import { coinsChanged } from '@/lib/coins'
 import { useEffect, useSyncExternalStore } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { sharedChannel, type HubSub } from '@/lib/realtimeHub'
 
 export type SlotKey = 'b' | 'l' | 'd'
 // 밥은 고정 시간(아침 9~11 · 점심 14~16 · 저녁 18~20), 산책은 깜짝 10분. 열려 있을 때 닫히는 시각(close_at)이 온다.
@@ -201,7 +202,7 @@ type Store = { state: PetState | null; loaded: boolean; error: boolean }
 let store: Store = { state: null, loaded: false, error: false }
 const listeners = new Set<() => void>()
 let users = 0
-let channel: ReturnType<ReturnType<typeof createClient>['channel']> | null = null
+let channel: HubSub | null = null
 let timer: ReturnType<typeof setInterval> | null = null
 let reloadTimer: ReturnType<typeof setTimeout> | null = null
 let loadSeq = 0
@@ -240,8 +241,7 @@ function onVisible() {
 function start() {
   const supabase = createClient()
   void reloadPet()
-  channel = supabase
-    .channel(`pet-sync-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
+  channel = sharedChannel(`pet-sync-${Math.random().toString(36).slice(2)}`) // 공용 실시간 채널(realtimeHub)에 붙는다
     .on('postgres_changes', { event: '*', schema: 'public', table: 'pet_actions' }, () => scheduleReload())
     .on('postgres_changes', { event: '*', schema: 'public', table: 'pets' }, () => scheduleReload())
     .on('postgres_changes', { event: '*', schema: 'public', table: 'pet_items' }, () => scheduleReload())
@@ -254,7 +254,7 @@ function start() {
 }
 
 function stop() {
-  if (channel) { void createClient().removeChannel(channel); channel = null }
+  if (channel) { void channel.unsubscribe(); channel = null }
   if (timer) { clearInterval(timer); timer = null }
   if (reloadTimer) { clearTimeout(reloadTimer); reloadTimer = null }
   document.removeEventListener('visibilitychange', onVisible)

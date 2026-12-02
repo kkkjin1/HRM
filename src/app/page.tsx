@@ -74,6 +74,7 @@ import type { NotificationMeta } from '@/lib/notifications'
 import { purgeDrafts } from '@/lib/team/r0Draft'
 import { customBlockIdOf, customBlockKey, insertBlockAfter, isCustomBlockVisible, columnBlockId, newCustomBlockId, nextDay, normalizeBlockOrder, parseCustomBlocks, type CustomMeetingBlock } from '@/lib/customMeetingBlocks'
 import BlockNameInput, { type BlockEditorValue } from '@/components/BlockNameInput'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 type Subtask = {
   id: string
@@ -1000,12 +1001,10 @@ export default function TeamLogPage() {
   // 회의 데이터가 바뀌었다는 신호만 받아 그 회의 캐시를 오래된 것으로 표시해, 다음에 열 때 수정 전 내용을 먼저
   // 그리지 않고 평소처럼 조회하게 한다(지금 보고 있는 회의는 화면 state가 따로 실시간으로 맞춰지므로 영향 없음).
   useEffect(() => {
-    const supabase = createClient()
     let active = true
     const meetingIdOf = (p: { new: Record<string, unknown>; old: Record<string, unknown> }) =>
       ((p.new?.meeting_id ?? p.old?.meeting_id) as string | undefined) || undefined
-    const channel = supabase
-      .channel(`meeting-cache-invalidate-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
+    const channel = sharedChannel('meeting-cache-invalidate') // 공용 실시간 채널(realtimeHub)에 붙는다
       .on('postgres_changes', { event: '*', schema: 'public', table: 'team_log_meeting_items' }, p => invalidateMeetingPart('items', meetingIdOf(p)))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'team_log_meeting_progress' }, p => invalidateMeetingPart('progress', meetingIdOf(p)))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'team_log_report_updates' }, p => invalidateReportCache(meetingIdOf(p)))
@@ -1021,7 +1020,7 @@ export default function TeamLogPage() {
     return () => {
       active = false
       setMeetingCacheTrusted(false)
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [])
 

@@ -11,6 +11,7 @@ import { extractTaggedMembers, splitMentions } from '@/lib/mentions'
 import EmojiPicker from '@/components/EmojiPicker'
 import TagPicker from '@/components/TagPicker'
 import ClickableAvatar from '@/components/ClickableAvatar'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 type Doodle = {
   id: string
@@ -142,8 +143,7 @@ export default function DoodleBoard() {
       if (active) setLoaded(true)
     })()
 
-    const channel = supabase
-      .channel(`fun-doodle-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
+    const channel = sharedChannel(`fun-doodle-${Math.random().toString(36).slice(2)}`) // 공용 실시간 채널(realtimeHub)에 붙는다
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'doodle' }, payload => {
         const row = payload.new as Doodle
         setDoodles(prev => (prev.some(d => d.id === row.id) ? prev : [row, ...prev]))
@@ -168,16 +168,15 @@ export default function DoodleBoard() {
       setAuthorCounts(counts)
     }
     void loadCounts()
-    const countChannel = supabase
-      .channel(`fun-doodle-counts-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
+    const countChannel = sharedChannel(`fun-doodle-counts-${Math.random().toString(36).slice(2)}`) // 공용 실시간 채널(realtimeHub)에 붙는다
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'doodle' }, () => { void loadCounts() })
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'doodle' }, () => { void loadCounts() })
       .subscribe()
 
     return () => {
       active = false
-      supabase.removeChannel(channel)
-      supabase.removeChannel(countChannel)
+      channel.unsubscribe()
+      countChannel.unsubscribe()
       clearInterval(timer)
     }
   }, [])

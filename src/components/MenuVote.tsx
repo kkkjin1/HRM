@@ -9,6 +9,7 @@ import { displayName } from '@/lib/members'
 import { MENU_CATALOG, WEATHER_OPTIONS, MOOD_OPTIONS, MOOD_NONE, type Weather, type Mood } from '@/lib/data'
 import LadderPopup, { type LadderCandidate } from '@/components/LadderPopup'
 import ClickableAvatar from '@/components/ClickableAvatar'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 const MOOD_FACTOR = Number(process.env.NEXT_PUBLIC_MOOD_FACTOR ?? 1.3)
 const TOP_N = 4
@@ -97,8 +98,7 @@ export default function MenuVote() {
       setLoaded(true)
     })()
 
-    const channel = supabase
-      .channel(`fun-menu-vote-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
+    const channel = sharedChannel(`fun-menu-vote-${Math.random().toString(36).slice(2)}`) // 공용 실시간 채널(realtimeHub)에 붙는다
       .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_vote' }, payload => {
         if (payload.eventType === 'DELETE') {
           const old = payload.old as { date: string; member_id: string }
@@ -120,7 +120,7 @@ export default function MenuVote() {
 
     return () => {
       active = false
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [])
 

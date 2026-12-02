@@ -20,7 +20,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 - **진행 중 요청 공유**: `meetingInflight` / `prefetching`에 `{ p, token }`으로 둔다. 회의창을 열 때의 첫 조회(`reuse = true`)만 이어받고, 그사이 세대가 바뀌었으면 이어받지 않는다.
 - **세대 토큰**: `meetingToken` / `reportToken`. 무효화할 때와 회의를 닫거나 옮길 때 최신값을 남길 때(write-back) 올라간다. 조회는 시작 시점의 토큰이 그대로일 때만 캐시에 쓴다.
 - **write-back**: 회의를 옮기거나 닫는 effect 정리 단계에서, 서버에서 받아 실시간으로 맞춰 온 화면 값(live)을 캐시에 남기고 세대를 올린다.
-- **실시간 무효화 채널** `meeting-cache-invalidate`(page에 1개):
+- **실시간 무효화 구독** `meeting-cache-invalidate`(page에 1개, 2026-12-02부터 공용 채널 `src/lib/realtimeHub.ts`의 `sharedChannel`에 붙는다 — 허브가 채널을 갈아 끼울 때 `CLOSED`→`SUBSCRIBED`를 알려 주므로 아래 규칙이 그대로 지켜진다):
   - `team_log_meeting_items` / `_meeting_progress` / `_report_updates` / `_report_items`의 변경을 받아 해당 회의 캐시를 무효로 한다.
   - 삭제 이벤트에는 `meeting_id`가 없어서(REPLICA IDENTITY 기본) 그 종류 캐시를 전부 무효로 한다.
   - `report_items`는 날짜로 걸리는 행이라 바뀌면 표 캐시 전체를 무효로 한다.
@@ -43,3 +43,13 @@ This version has breaking changes — APIs, conventions, and file structure may 
 - 브라우저 자동화 중 `guardComposerAnd`의 `confirm`이 뜨면 탭이 멈춘다. 테스트 전에 `window.confirm`을 대체해 둔다.
 - 수정이 들어가는 테스트는 테스트용 회의(예: 날짜 2099-01-05)에서만 하고, 끝나면 항목과 회의를 지운다. 실제 회의 데이터는 건드리지 않는다.
 - Vercel 함수 리전은 DB(서울 `ap-northeast-2`, 2026-11-05 새 Supabase 프로젝트로 이전)에 맞춘 `icn1`(`vercel.json`)이다. 바꾸면 요청마다 대륙 간 DB 왕복이 생긴다. 실행 리전은 로그인한 상태의 API 응답 헤더 `x-vercel-id`로 확인한다.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

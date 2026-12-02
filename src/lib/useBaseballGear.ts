@@ -11,6 +11,7 @@ import {
   BOX_COST, NO_EQUIP, applyTrials, equipFromSlots, type GearTrial, gearErrorText, slotOf, type RewardProgress,
   type Equip, type GearPart, type GiftBox, type GiftTicket, type OwnedGear, type TeamKey,
 } from '@/lib/baseballGear'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 type EquipRow = { member_id: string; slots: unknown; bg_team: TeamKey | null }
 type WaterRow = { member_id: string; watered_date: string }
@@ -68,8 +69,7 @@ export function useBaseballGear() {
       setLoaded(true)
     })()
 
-    const channel = supabase
-      .channel(`baseball-gear-${instanceId}`)
+    const channel = sharedChannel(`baseball-gear-${instanceId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'baseball_gift_boxes' }, payload => {
         if (!active || payload.eventType === 'DELETE') return
         setBoxes(prev => upsertBox(prev, payload.new as GiftBox))
@@ -99,7 +99,7 @@ export function useBaseballGear() {
 
     return () => {
       active = false
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [instanceId, loadGear, month])
 

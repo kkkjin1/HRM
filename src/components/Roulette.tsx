@@ -9,6 +9,7 @@ import { buildWheel, totalWeight, type RouletteMenu } from '@/lib/roulette'
 import { DOODLE_PALETTE } from '@/lib/data'
 import { hasWatched, markWatched } from '@/lib/localReveal'
 import { displayName, displayNameFull, type Member } from '@/lib/members'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 const TABS: { key: RouletteMenu; label: string }[] = [
   { key: 'meal', label: '밥' },
@@ -109,8 +110,7 @@ export default function Roulette() {
       }
     })()
 
-    const channel = supabase
-      .channel(`day_state-roulette-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
+    const channel = sharedChannel(`day_state-roulette-${Math.random().toString(36).slice(2)}`) // 공용 실시간 채널(realtimeHub)에 붙는다
       .on('postgres_changes', { event: '*', schema: 'public', table: 'day_state' }, payload => {
         const row = payload.new as DayRouletteState | undefined
         if (!row) return
@@ -132,7 +132,7 @@ export default function Roulette() {
 
     return () => {
       active = false
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [])
 

@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { rpcTodayDate } from '@/lib/serverToday'
 import { useCurrentMember } from '@/lib/useCurrentMember'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 type SosRow = { id: string; chat_date: string; author_id: string; body: string; created_at: string; is_sos: boolean }
 
@@ -52,11 +53,10 @@ export default function SosPopup() {
       if (active) add((data ?? []) as SosRow[])
     })()
 
-    const channel = supabase
-      .channel(`sos-popup-${myId}`)
+    const channel = sharedChannel(`sos-popup-${myId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'anon_chat' }, payload => add([payload.new as SosRow]))
       .subscribe()
-    return () => { active = false; supabase.removeChannel(channel) }
+    return () => { active = false; channel.unsubscribe() }
   }, [loaded, me])
 
   if (queue.length === 0) return null

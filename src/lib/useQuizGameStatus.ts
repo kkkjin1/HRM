@@ -6,6 +6,7 @@
 
 import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 export type QuizGameStatus = {
   status: 'setup' | 'drawing' | 'guessing' | 'reveal'
@@ -43,15 +44,14 @@ function startShared() {
     const { data } = await supabase.from('quiz_game').select(SELECT_COLS).eq('id', 'main').maybeSingle()
     if (active) emit(data as QuizGameStatus | null)
   })()
-  const channel = supabase
-    .channel(`quiz-game-status-shared-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
+  const channel = sharedChannel(`quiz-game-status-shared-${Math.random().toString(36).slice(2)}`) // 공용 실시간 채널(realtimeHub)에 붙는다
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'quiz_game', filter: 'id=eq.main' }, payload => {
       if (active) emit(payload.new as QuizGameStatus)
     })
     .subscribe()
   return () => {
     active = false
-    void supabase.removeChannel(channel)
+    void channel.unsubscribe()
   }
 }
 

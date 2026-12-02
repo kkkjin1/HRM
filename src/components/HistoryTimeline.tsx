@@ -11,6 +11,7 @@ import { displayNameFull } from '@/lib/members'
 import { DOODLE_PALETTE } from '@/lib/data'
 import ClickableAvatar from '@/components/ClickableAvatar'
 import { resizeImage } from '@/lib/resizeImage'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 type Category = '입사' | '퇴사' | '회식' | '기타'
 
@@ -117,8 +118,7 @@ export default function HistoryTimeline() {
       }
     })()
 
-    const channel = supabase
-      .channel(`fun-history-events-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
+    const channel = sharedChannel(`fun-history-events-${Math.random().toString(36).slice(2)}`) // 공용 실시간 채널(realtimeHub)에 붙는다
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'history_events' }, payload => {
         const row = payload.new as HistoryEvent
         setEvents(prev => (prev.some(e => e.id === row.id) ? prev : [row, ...prev]))
@@ -143,7 +143,7 @@ export default function HistoryTimeline() {
 
     return () => {
       active = false
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [])
 

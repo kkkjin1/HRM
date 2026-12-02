@@ -15,6 +15,7 @@ import { displayNameFull } from '@/lib/members'
 import ClickableAvatar from '@/components/ClickableAvatar'
 import { publishSeasonTheme, setSeasonThemeOff, useSeasonThemeOff } from '@/lib/seasonTheme'
 import { baseHolidays, eventOfWeek, weekCount, weekStatus, weekTarget, weeksOfYear, type WeekStatus } from '@/lib/weeklyEvents'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 type Stage = { min: number; emoji: string; label: string }
 type WaterRow = { member_id: string; watered_date: string }
@@ -146,8 +147,7 @@ export default function TeamTree() {
       setLoaded(true)
     })()
 
-    const channel = supabase
-      .channel(`fun-team-tree-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
+    const channel = sharedChannel(`fun-team-tree-${Math.random().toString(36).slice(2)}`) // 공용 실시간 채널(realtimeHub)에 붙는다
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'team_tree_waterings' }, payload => {
         const row = payload.new as { tree_id: string; member_id: string; watered_date: string }
         if (row.tree_id !== treeIdRef.current) return
@@ -158,7 +158,7 @@ export default function TeamTree() {
 
     return () => {
       active = false
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [])
 

@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 export type PollVote = { message_id: string; voter_id: string; option_idx: number }
 
@@ -38,11 +39,10 @@ export function usePollVotes(ids: string[], channelName: string) {
       if (!idSet.has(v.message_id)) return
       setVotes(prev => [...prev.filter(p => !(p.message_id === v.message_id && p.voter_id === v.voter_id)), v])
     }
-    const channel = supabase
-      .channel(`${channelName}-${key.length}-${list[0]}`)
+    const channel = sharedChannel(`${channelName}-${key.length}-${list[0]}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'anon_poll_votes' }, p => upsert(p.new as PollVote))
       .subscribe()
-    return () => { active = false; supabase.removeChannel(channel) }
+    return () => { active = false; channel.unsubscribe() }
   }, [key, channelName])
 
   // 내 표는 서버 응답을 기다리지 않고 먼저 화면에 반영한다(실패하면 되돌림). 이미 찍었으면 아무것도 안 한다.

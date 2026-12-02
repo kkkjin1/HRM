@@ -15,6 +15,7 @@ import { displayName } from '@/lib/members'
 import { tagColor } from '@/lib/paperTower'
 import { getServerOffset } from '@/lib/serverClock'
 import { addDays, conditionOf, kstDay, landing, rankOf, scoreOf, sweep, weekStart, type Condition, type ShotRow } from '@/lib/dailyShot'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 const VW = 480, VH = 400
 const CX = 240, CY = 212, R = 160
@@ -88,12 +89,11 @@ export default function DailyShot() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 서버 상태를 마운트 때 받아 온다
     void load()
-    const supabase = createClient()
     let timer: ReturnType<typeof setTimeout> | null = null
-    const ch = supabase.channel(`daily-shot-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
+    const ch = sharedChannel(`daily-shot-${Math.random().toString(36).slice(2)}`) // 공용 실시간 채널(realtimeHub)에 붙는다
       .on('postgres_changes', { event: '*', schema: 'public', table: 'daily_shots' }, () => { if (timer) clearTimeout(timer); timer = setTimeout(() => { void load() }, 300) })
       .subscribe()
-    return () => { if (timer) clearTimeout(timer); void supabase.removeChannel(ch) }
+    return () => { if (timer) clearTimeout(timer); void ch.unsubscribe() }
   }, [load])
 
   const todayRows = rows.filter(r => r.day === today)

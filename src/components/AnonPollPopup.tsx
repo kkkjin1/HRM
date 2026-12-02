@@ -13,6 +13,7 @@ import { rpcTodayDate } from '@/lib/serverToday'
 import { useCurrentMember } from '@/lib/useCurrentMember'
 import { usePollVotes, pollOptionsOf, myVoteOf } from '@/lib/anonPoll'
 import AnonPollCard from '@/components/AnonPollCard'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 type PollRow = { id: string; chat_date: string; author_id: string; body: string; created_at: string; poll_options?: string[] | null }
 
@@ -66,8 +67,7 @@ export default function AnonPollPopup() {
       if (active) add(rows.filter(r => !voted.has(r.id)))
     })()
 
-    const channel = supabase
-      .channel(`anon-poll-popup-${myId}`)
+    const channel = sharedChannel(`anon-poll-popup-${myId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'anon_chat' }, payload => {
         const row = payload.new as PollRow
         if (row.author_id !== myId) add([row])
@@ -75,7 +75,7 @@ export default function AnonPollPopup() {
       .subscribe()
     const onOpen = (e: Event) => add([(e as CustomEvent<PollRow>).detail], true)
     window.addEventListener(OPEN_POLL_EVENT, onOpen)
-    return () => { active = false; supabase.removeChannel(channel); window.removeEventListener(OPEN_POLL_EVENT, onOpen) }
+    return () => { active = false; channel.unsubscribe(); window.removeEventListener(OPEN_POLL_EVENT, onOpen) }
   }, [loaded, me])
 
   if (!current) return null

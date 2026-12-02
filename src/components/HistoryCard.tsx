@@ -11,6 +11,7 @@ import { createClient } from '@/lib/supabase/client'
 import { useAllMembers } from '@/lib/useMembers'
 import { displayNameFull } from '@/lib/members'
 import { DOODLE_PALETTE } from '@/lib/data'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 type HistoryEvent = {
   id: string
@@ -56,12 +57,11 @@ export default function HistoryCard({ onOpenAll }: { onOpenAll: () => void }) {
     }
     void load()
     // 연혁 화면에서 기록·댓글을 바꾸면 여기도 바로 맞춘다(일상 탭은 숨겨도 계속 살아 있어서).
-    const channel = supabase
-      .channel(`history-card-${instanceId}`)
+    const channel = sharedChannel(`history-card-${instanceId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'history_events' }, () => { void load() })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'history_memos' }, () => { void load() })
       .subscribe()
-    return () => { active = false; supabase.removeChannel(channel) }
+    return () => { active = false; channel.unsubscribe() }
   }, [instanceId])
 
   const list = events ?? []

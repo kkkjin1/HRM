@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useCurrentMember } from '@/lib/useCurrentMember'
 import type { NotificationMeta, NotificationRow } from '@/lib/notifications'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 type Props = {
   onNavigate?: (meta: NotificationMeta) => void
@@ -54,8 +55,7 @@ export default function NotificationBell({ onNavigate }: Props) {
       if (active && data) setItems(data as NotificationRow[])
     })()
 
-    const channel = supabase
-      .channel(`notifications-${me.id}-${instanceId}`)
+    const channel = sharedChannel(`notifications-${me.id}-${instanceId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `member_id=eq.${me.id}` }, payload => {
         setItems(prev => [payload.new as NotificationRow, ...prev].slice(0, 30))
       })
@@ -63,7 +63,7 @@ export default function NotificationBell({ onNavigate }: Props) {
 
     return () => {
       active = false
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [loaded, me, instanceId])
 

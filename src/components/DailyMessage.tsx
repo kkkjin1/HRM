@@ -12,6 +12,7 @@ import { extractTaggedMembers, splitMentions } from '@/lib/mentions'
 import EmojiPicker from '@/components/EmojiPicker'
 import TagPicker from '@/components/TagPicker'
 import ClickableAvatar from '@/components/ClickableAvatar'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 type DayMessageRow = {
   date: string
@@ -103,8 +104,7 @@ export default function DailyMessage() {
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('focus', onVisible)
 
-    const channel = supabase
-      .channel(`day_state-message-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
+    const channel = sharedChannel(`day_state-message-${Math.random().toString(36).slice(2)}`) // 공용 실시간 채널(realtimeHub)에 붙는다
       .on('postgres_changes', { event: '*', schema: 'public', table: 'day_state' }, payload => {
         // DELETE면 payload.new가 빈 객체({})라 예전엔 그대로 setRow → 발신자 없음 → 박스 사라짐.
         if (payload.eventType === 'DELETE') return
@@ -137,7 +137,7 @@ export default function DailyMessage() {
       if (retryTimer) clearTimeout(retryTimer)
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [])
 

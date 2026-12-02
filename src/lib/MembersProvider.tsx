@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { isHiredBy, type Member } from '@/lib/members'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 // 팀원 목록 + 로그인 사용자 이름을 앱 전체에서 딱 한 번만 불러와 공유한다.
 // 예전엔 useMembers/useCurrentMember를 부르는 컴포넌트마다 members 조회·실시간 채널·auth.getUser()를
@@ -93,14 +94,13 @@ export function MembersProvider({ children }: { children: React.ReactNode }) {
       if (event === 'SIGNED_OUT') setMyMemberId(null)
     })
 
-    const channel = supabase
-      .channel(`members-changes-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
+    const channel = sharedChannel(`members-changes-${Math.random().toString(36).slice(2)}`) // 공용 실시간 채널(realtimeHub)에 붙는다
       .on('postgres_changes', { event: '*', schema: 'public', table: 'members' }, () => reload())
       .subscribe()
 
     return () => {
       sub.subscription.unsubscribe()
-      supabase.removeChannel(channel)
+      channel.unsubscribe()
     }
   }, [reload, loadMyMemberId])
 

@@ -11,6 +11,7 @@ import {
   type Weather, type LotteryMood, type LotteryPreset,
 } from '@/lib/data'
 import { shuffleBagIndex } from '@/lib/shuffleBag'
+import { sharedChannel } from '@/lib/realtimeHub'
 
 type MoodEntry = { member_id: string; mood: LotteryMood }
 type LotteryVotes = Record<string, LotteryMood>
@@ -72,8 +73,7 @@ export default function TeamLottery() {
       }
     })()
 
-    const channel = supabase
-      .channel(`team-lottery-${Math.random().toString(36).slice(2)}`) /* 구독마다 새 이름(같은 이름이면 지우는 중인 예전 채널을 돌려받아 실시간이 끊김) */
+    const channel = sharedChannel(`team-lottery-${Math.random().toString(36).slice(2)}`) // 공용 실시간 채널(realtimeHub)에 붙는다
       .on('postgres_changes', { event: '*', schema: 'public', table: 'day_state' }, payload => {
         const row = payload.new as Record<string, unknown> | undefined
         if (!row || row.date !== todayRef.current) return
@@ -87,7 +87,7 @@ export default function TeamLottery() {
       })
       .subscribe()
 
-    return () => { active = false; supabase.removeChannel(channel) }
+    return () => { active = false; channel.unsubscribe() }
   }, [])
 
   async function changeWeather(key: Weather) {
