@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CARDS, badgeFrom, LAPS, NIGHT, N_TILES, SALARY, START_CASH, TILES, TRIP, act, assetParts, assets, autoAct, canAct, current, isStale, newBoard, payHistory, tollOf, tollStats, workMsBetween, type BoardState } from './companyBoard'
+import { CARDS, badgeFrom, LAPS, NIGHT, N_TILES, SALARY, START_CASH, TILES, TRIP, act, assetParts, assets, autoAct, canAct, FX_KEEP, newFx, current, isStale, newBoard, payHistory, tollOf, tollStats, workMsBetween, type BoardState } from './companyBoard'
 
 const T0 = Date.UTC(2026, 11, 1, 1, 0) // 2026-12-01(화) 10:00 KST
 const ids = ['a', 'b', 'c']
@@ -224,5 +224,45 @@ describe('회사 한 바퀴 · 판 끝 조건·연출(2026-12-01)', () => {
     expect(current(s).id).toBe('b')
     expect(s.fx!.by).toBeNull()
     expect(s.fx!.ev[0]).toMatchObject({ k: 'say' })
+  })
+})
+
+describe('회사 한 바퀴 · 놓친 연출 따라잡기(fxLog)', () => {
+  it('동작마다 fxLog 에 쌓이고, 본 seq 뒤의 것만 차례로 돌려준다', () => {
+    let s = newBoard(['a', 'b'], T0)
+    s = roll(s, 3) // a: 굴림(사기 단계면 넘김)
+    if (s.phase === 'buy') s = act(s, 'a', { kind: 'pass' }, T0)
+    const seenAfterA = s.fx!.seq
+    s = roll(s, 5) // b
+    if (s.phase === 'buy') s = act(s, 'b', { kind: 'pass' }, T0)
+    const got = newFx(s, seenAfterA)
+    expect(got.length).toBeGreaterThan(0)
+    expect(got.every(f => f.seq > seenAfterA)).toBe(true)
+    expect(got.map(f => f.seq)).toEqual([...got.map(f => f.seq)].sort((x, y) => x - y)) // 오래된 것부터
+    expect(got[0].ev.some(e => e.k === 'dice')).toBe(true) // b 의 주사위부터 보인다
+    expect(newFx(s, s.fx!.seq)).toEqual([])
+  })
+  it(`fxLog 는 최근 ${FX_KEEP}개까지만`, () => {
+    let s = newBoard(['a', 'b'], T0)
+    for (let i = 0; i < 20 && s.phase !== 'over'; i++) {
+      const who = current(s).id
+      s = s.phase === 'roll' ? act(s, who, { kind: 'roll', d1: 1, d2: 2 }, T0) : act(s, who, { kind: 'pass' }, T0)
+    }
+    expect(s.fxLog!.length).toBeLessThanOrEqual(FX_KEEP)
+    expect(s.fxLog![s.fxLog!.length - 1].seq).toBe(s.fx!.seq)
+  })
+  it('자동 진행은 묶은 연출 하나만 fxLog 에 남긴다', () => {
+    const s0 = newBoard(['a', 'b'], T0)
+    const later = T0 + 2 * 86400_000
+    const s = autoAct(s0, later, () => 0.1)
+    expect(s).not.toBe(s0)
+    expect(s.fxLog!.length).toBe(1)
+    expect(s.fxLog![0].by).toBeNull()
+    expect(s.fxLog![0].seq).toBe(s.fx!.seq)
+  })
+  it('fxLog 없는 이전 판은 마지막 연출 하나', () => {
+    const s = { ...newBoard(['a', 'b'], T0), fx: { seq: 4, by: 'a', ev: [{ k: 'say' as const, text: 'x' }] }, fxLog: undefined }
+    expect(newFx(s, 3).map(f => f.seq)).toEqual([4])
+    expect(newFx(s, 4)).toEqual([])
   })
 })

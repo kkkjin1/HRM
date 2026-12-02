@@ -117,6 +117,19 @@ export type BoardState = {
   pays?: Pay[] // 통행료 기록 전체(2026-12-01 — 누가 누구한테 걸렸는지). 이전 판은 이 칸이 없어 로그에 남은 것만 보인다
   laps?: number // 이 판의 바퀴 수(없으면 LAPS)
   fx?: { seq: number; by: string | null; ev: Fx[] } // 마지막 동작의 연출(seq는 동작마다 +1, by = 누른 사람·자동이면 null)
+  fxLog?: FxEntry[] // 최근 연출 몇 개(2026-12-02) — 실시간을 놓친 화면(모바일 백그라운드 등)이 따라잡을 때 빠진 동작을 차례로 보여 준다
+}
+export type FxEntry = { seq: number; by: string | null; ev: Fx[] }
+export const FX_KEEP = 6
+// 새 연출을 최근 목록에 붙인다(같은 seq 이후 것은 버림)
+const withLog = (prev: BoardState, n: BoardState): BoardState => {
+  if (n.fx) n.fxLog = [...(prev.fxLog ?? []).filter(f => f.seq < n.fx!.seq), n.fx].slice(-FX_KEEP)
+  return n
+}
+// 화면이 본 seq 뒤로 새로 생긴 연출들(오래된 것부터). fxLog 가 없는 이전 판은 마지막 연출 하나
+export function newFx(s: BoardState, seen: number): FxEntry[] {
+  const list = s.fxLog?.length ? s.fxLog : s.fx ? [s.fx] : []
+  return list.filter(f => f.seq > seen)
 }
 export const lapGoal = (s: BoardState) => s.laps ?? LAPS
 // 파산 몇 명이면 끝나는지 — 4명 이상 2명, 3명 이하 1명
@@ -267,6 +280,10 @@ function nextTurn(s: BoardState, now: number, name: (id: string) => string) {
 export type Action = { kind: 'roll'; d1: number; d2: number } | { kind: 'buy' } | { kind: 'invest'; amount: number } | { kind: 'pass' } | { kind: 'trip'; to: number }
 export function canAct(s: BoardState, id: string) { return s.phase !== 'over' && current(s)?.id === id }
 export function act(prev: BoardState, id: string, a: Action, now: number, name: (id: string) => string = x => x): BoardState {
+  const n = actCore(prev, id, a, now, name)
+  return n === prev ? prev : withLog(prev, n)
+}
+function actCore(prev: BoardState, id: string, a: Action, now: number, name: (id: string) => string): BoardState {
   if (!canAct(prev, id)) return prev
   const s = clone(prev)
   s.fx = { seq: (prev.fx?.seq ?? 0) + 1, by: id, ev: [] }
@@ -348,6 +365,7 @@ export function autoAct(prev: BoardState, now: number, rnd: () => number, name: 
   if (s === prev) return prev
   const c = clone(s)
   c.fx = { seq: (prev.fx?.seq ?? 0) + 1, by: null, ev } // 한 번의 연출로(누른 사람 없음)
+  withLog(prev, c) // 중간 단계 연출 대신 묶은 하나만 최근 목록에
   c.log = [...c.log, { t: now, text: `⏰ ${name(p.id)} 차례가 4시간 넘게 멈춰서 자동으로 진행했어요` }].slice(-LOG_MAX)
   return c
 }

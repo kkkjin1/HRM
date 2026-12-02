@@ -31,7 +31,41 @@ export default function CompanyBoard({ focusId = null }: { focusId?: number | nu
   // 모달을 연 동안엔 그 판에 고정, 닫으면 다시 "내 차례인 판 먼저"
   const openBoard = () => { g.pick(g.gameId); setOpen(true) }
   const closeBoard = () => { setOpen(false); g.pick(null) }
+  // 보던 판이 지워지면(방장·팀장) 다른 판으로 슬쩍 바뀌지 않게 창을 닫고 알린다
+  const [gone, setGone] = useState(false)
+  const viewingGone = open && g.loaded && (g.pickedGone || g.gameId == null)
+  useEffect(() => {
+    if (!viewingGone) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 보던 판이 사라진 걸 안 뒤 한 번 닫는다
+    setOpen(false); setGone(true); g.pick(null)
+  }, [viewingGone, g])
   if (!g.loaded) return <div className="h-[220px] w-full rounded-xl bg-[#F4F4F1]" />
+  const goneNote = gone && <p className="text-center text-[12px] font-bold text-[#A8A29E]">보던 판이 지워졌어요</p>
+
+  // 팀장만: 내가 없는 진행 중인 판(지우기용)
+  const othersBlock = g.isLead && g.others.length > 0 && (
+    <div className="flex w-full flex-col gap-1.5">
+      <p className="pt-1 text-center text-[11.5px] font-bold text-[#A8A29E]">다른 사람들 판 {g.others.length}개</p>
+      {g.others.map(x => {
+        const turnId = current(x.state)?.id
+        return (
+          <div key={x.id} className="flex items-center gap-1">
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl bg-[#FAFAF9] px-2.5 py-1.5">
+              <span className="flex min-w-0 flex-1 -space-x-1.5 overflow-hidden">
+                {x.state.players.map(p => (
+                  <span key={p.id} title={g.people.nameOf(p.id)} className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 border-white text-[9px] font-black text-white ${p.id === turnId ? 'ring-2 ring-[#F97316]' : ''}`}
+                    style={{ background: g.people.colorOf(p.id) }}>{g.people.badgeOf(p.id)}</span>
+                ))}
+              </span>
+              <span className="shrink-0 text-[12px] font-bold text-[#57534E]">{x.host ? `${g.people.nameOf(x.host)} 방` : ''} · {g.people.nameOf(turnId ?? '')} 차례</span>
+            </div>
+            {delBtn(x.id)}
+          </div>
+        )
+      })}
+    </div>
+  )
+  const fullNote = <p className="text-center text-[11.5px] font-bold text-[#A8A29E]">진행 중인 판은 {g.maxGames}개까지 — 판이 끝나거나 방장·팀장이 🗑 지우면 새 판</p>
 
   const picker = picking && g.meId && (
     <MemberPicker meId={g.meId} ids={g.members.map(m => m.id)} people={g.people} busy={g.busy}
@@ -47,6 +81,9 @@ export default function CompanyBoard({ focusId = null }: { focusId?: number | nu
             <p className="text-[17px] font-black text-[#1C1917]">회사 한 바퀴</p>
             <p className="text-[13px] font-bold text-[#78716C]">주사위 굴려서 땅 사고, 남이 서면 돈 받기</p>
             <button type="button" disabled={g.busy || !g.meId || !g.canCreate} onClick={() => setPicking(true)} className="rounded-2xl bg-[#F97316] px-8 py-3 text-[17px] font-black text-white shadow-md active:scale-95 disabled:opacity-50">시작하기</button>
+            {!g.canCreate && fullNote}
+            {goneNote}
+            {othersBlock}
           </>
         )}
         {g.error && <p className="text-[12px] text-red-500">{g.error}</p>}
@@ -85,30 +122,11 @@ export default function CompanyBoard({ focusId = null }: { focusId?: number | nu
             </div>
           )
         })}
-        {/* 팀장만: 내가 없는 진행 중인 판 */}
-        {g.isLead && g.others.length > 0 && <>
-          <p className="pt-1 text-center text-[11.5px] font-bold text-[#A8A29E]">다른 사람들 판 {g.others.length}개</p>
-          {g.others.map(x => {
-            const turnId = current(x.state)?.id
-            return (
-              <div key={x.id} className="flex items-center gap-1">
-                <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl bg-[#FAFAF9] px-2.5 py-1.5">
-                  <span className="flex min-w-0 flex-1 -space-x-1.5 overflow-hidden">
-                    {x.state.players.map(p => (
-                      <span key={p.id} title={g.people.nameOf(p.id)} className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 border-white text-[9px] font-black text-white ${p.id === turnId ? 'ring-2 ring-[#F97316]' : ''}`}
-                        style={{ background: g.people.colorOf(p.id) }}>{g.people.badgeOf(p.id)}</span>
-                    ))}
-                  </span>
-                  <span className="shrink-0 text-[12px] font-bold text-[#57534E]">{x.host ? `${g.people.nameOf(x.host)} 방` : ''} · {g.people.nameOf(turnId ?? '')} 차례</span>
-                </div>
-                {delBtn(x.id)}
-              </div>
-            )
-          })}
-        </>}
+        {othersBlock}
+        {goneNote}
         {g.canCreate
           ? <button type="button" onClick={() => setPicking(true)} className="self-center rounded-full border border-dashed border-[#D6D3D1] px-3 py-1 text-[12px] font-bold text-[#78716C] hover:bg-[#F5F5F4]">+ 새 판 만들기</button>
-          : <p className="text-center text-[11.5px] font-bold text-[#A8A29E]">진행 중인 판은 {g.maxGames}개까지 — 판이 끝나거나 방장·팀장이 🗑 지우면 새 판</p>}
+          : fullNote}
       </div>
       <CompanyBoardSummary s={g.state} meId={g.meId ?? ''} people={g.people} onOpen={openBoard} />
       {g.error && <p className="text-center text-[12px] text-red-500">{g.error}</p>}

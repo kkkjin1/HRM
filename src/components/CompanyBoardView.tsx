@@ -7,7 +7,7 @@
 // 규칙·상태는 lib/companyBoard.ts.
 
 import { useEffect, useRef, useState } from 'react'
-import { INVEST_STEPS, MAX_LEVEL, N_TILES, TILES, TRIP, assetParts, assets, bustCount, bustGoal, canAct, current, feeAt, investRoom, lapGoal, lastPay, monopoly, payHistory, tierOf, tollOf, tollStats, GROUP_COLORS, type Action, type BoardState, type Fx, type LogLine, type Pay } from '@/lib/companyBoard'
+import { INVEST_STEPS, MAX_LEVEL, N_TILES, TILES, TRIP, assetParts, assets, bustCount, bustGoal, canAct, current, feeAt, investRoom, lapGoal, lastPay, monopoly, newFx, payHistory, tierOf, tollOf, tollStats, GROUP_COLORS, type Action, type BoardState, type Fx, type LogLine, type Pay } from '@/lib/companyBoard'
 
 export type BoardPeople = { nameOf: (id: string) => string; colorOf: (id: string) => string; badgeOf: (id: string) => string }
 
@@ -89,12 +89,17 @@ function useFxPlayer(s: BoardState, meId: string) {
     latest.current = s
     const seq = s.fx?.seq ?? 0
     if (seq > seen.current && s.fx) {
+      // 놓친 동작까지 차례로(2026-12-02) — 모바일이 백그라운드에서 돌아와 한꺼번에 받아도 상대 움직임이 다 보이게(너무 밀렸으면 최근 3개만)
+      const fresh = newFx(s, seen.current).slice(-3)
       seen.current = seq
-      // 내가 누른 동작의 글 소식(구입·투자 등)은 내 화면에선 건너뛴다 — 1.7초 기다리지 않고 바로 다음 선택(사고 → 투자)
-      // 주사위·걷기·카드·통행료 연출은 그대로, 다른 사람 화면에는 소식도 그대로 보인다
-      const ev = s.fx.by === meId ? s.fx.ev.filter(e => e.k !== 'say') : s.fx.ev
-      if (ev.length) {
-        queue.current.push(ev)
+      let added = false
+      for (const f of fresh) {
+        // 내가 누른 동작의 글 소식(구입·투자 등)은 내 화면에선 건너뛴다 — 1.7초 기다리지 않고 바로 다음 선택(사고 → 투자)
+        // 주사위·걷기·카드·통행료 연출은 그대로, 다른 사람 화면에는 소식도 그대로 보인다
+        const ev = f.by === meId ? f.ev.filter(e => e.k !== 'say') : f.ev
+        if (ev.length) { queue.current.push(ev); added = true }
+      }
+      if (added) {
         if (!running.current) void run()
         return
       }
@@ -478,6 +483,8 @@ export function CompanyBoardSummary({ s, meId, people, onOpen }: { s: BoardState
       )}
       {me && !me.out && s.phase !== 'over' && <p className="text-[14px] font-bold text-[#57534E]">내 자산 <b className="text-[#1C1917]">{won(assets(s, me.id))}</b> (💰{won(me.cash)}) · {rank}등 · {me.laps}/{lapGoal(s)}바퀴</p>}
       {s.phase !== 'over' && <EndRule s={s} />}
+      {/* 방금 일어난 일 한 줄 — 판 창을 안 열어도 상대 움직임이 보이게(2026-12-02) */}
+      {s.phase !== 'over' && s.log.length > 1 && <p key={s.log.length} className="max-w-full truncate rounded-full bg-[#F5F5F4] px-3 py-1 text-[12.5px] font-bold text-[#57534E]">{s.log[s.log.length - 1].text}</p>}
       <button type="button" onClick={onOpen} className={`rounded-2xl px-8 py-3 text-[17px] font-black text-white shadow-md active:scale-95 ${myTurn ? 'bg-[#F97316]' : 'bg-[#44403C]'}`}>
         {s.phase === 'over' ? '결과 보기' : myTurn ? '🎲 굴리러 가기' : '판 보기'}
       </button>
