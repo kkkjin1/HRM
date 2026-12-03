@@ -42,8 +42,24 @@ const TIER = [
   { dot: '#D2A24C', ink: '#946419', label: '중간' },
   { dot: '#B5524F', ink: '#9E3B36', label: '위험' },
 ]
-// 칸 그룹 띠 — 엔진 GROUP_COLORS 와 같은 순서의 채도 낮춘 색
-const MUTED = ['#D2A24C', '#C0615A', '#6E9E7E', '#5E7FB0', '#C47A98', '#5A9C96', '#C98552', '#7C8796']
+// 구역 4단계(2026-12-03) — 판 한 변 = 한 구역. 출근에서 멀수록 비싸다(오른쪽 세로줄이 4구역).
+// 구역은 칸 위 띠(옅은 회청 → 남색, 점 개수 = 단계)로만, 땅 주인은 칸 몸통 색으로만 — 두 표시가 섞이지 않게 남색 한 계열로
+const ZONE = [
+  { cap: '#BAC4D2', pip: '#3F4E6A' },
+  { cap: '#8191AA', pip: '#FFFFFF' },
+  { cap: '#4A5C7D', pip: '#FFFFFF' },
+  { cap: '#19243B', pip: '#C5A064' },
+]
+const zoneOf = (i: number) => Math.floor(i / 6) // 0~3
+function ZoneCap({ i, h }: { i: number; h: number }) {
+  const z = zoneOf(i)
+  const d = Math.max(3, Math.round(h * 0.4))
+  return (
+    <span className={st.zoneCap} style={{ background: ZONE[z].cap, height: h, gap: d * 0.8 }} aria-hidden>
+      {Array.from({ length: z + 1 }, (_, k) => <i key={k} style={{ width: d, height: d, background: ZONE[z].pip }} />)}
+    </span>
+  )
+}
 
 // 연출 재생(2026-12-01) — 동작마다 엔진이 남긴 fx(주사위 → 걷기 → 카드 → 카드대로 이동 → 통행료·소식)를
 // 모든 화면이 같은 순서로 보여 준다. 실시간으로 여러 동작이 몰려오면 차례로 이어서. 처음 열 땐 다시 보여 주지 않는다.
@@ -314,7 +330,7 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
     center = (
       <div className="flex flex-col items-center gap-3">
         <div className={`${st.card} ${st.pop} relative flex w-[250px] flex-col items-center overflow-hidden px-4 pb-4 pt-5`}>
-          <span className={st.bar} style={{ background: MUTED[here.group!], height: 9 }} />
+          <ZoneCap i={me!.pos} h={11} />
           <TileIcon i={me!.pos} size={52} />
           <p className="mt-1 text-[20px] font-black text-[#19243B]">{here.name} 투자</p>
           <p className="mt-0.5 text-[13.5px] font-bold text-[#566173]">지금 통행료 <span className={st.price}><Coin size={13} />{won(fee)}</span></p>
@@ -338,7 +354,7 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
     center = (
       <div className="flex flex-col items-center gap-3">
         <div className={`${st.card} ${st.pop} relative flex w-[230px] flex-col items-center overflow-hidden px-4 pb-4 pt-5`}>
-          <span className={st.bar} style={{ background: MUTED[here.group!], height: 9 }} />
+          <ZoneCap i={me!.pos} h={11} />
           <TileIcon i={me!.pos} size={60} />
           <p className="mt-1 text-[22px] font-black text-[#19243B]">{here.name}</p>
           <p className={`${st.price} text-[16px]`}><Coin size={15} />{won(here.price)}</p>
@@ -460,7 +476,7 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
         const ownerColor = o ? people.colorOf(o.id) : null
         const fee = t.price && o ? feeAt(s, i) : null
         const tier = t.price ? TIER[tierOf(t.price, fee ?? 0)] : null
-        const label = [t.name, t.price ? `값 ${won(t.price)}` : '', tier ? `위험 ${tier.label}` : '', o ? `${people.nameOf(o.id)}의 땅 · 통행료 ${won(fee ?? 0)}` : ''].filter(Boolean).join(' · ')
+        const label = [t.name, t.price ? `${zoneOf(i) + 1}구역` : '', t.price ? `값 ${won(t.price)}` : '', tier ? `위험 ${tier.label}` : '', o ? `${people.nameOf(o.id)}의 땅 · 통행료 ${won(fee ?? 0)}` : ''].filter(Boolean).join(' · ')
         return (
           <button key={i} type="button" disabled={!pickable} onClick={() => pickable && onAct({ kind: 'trip', to: i })} title={label} aria-label={label}
             className={`${st.tile} ${corner ? st.tileCorner : t.kind === 'card' ? st.tileCard : ''} ${o ? st.tileOwned : ''} ${pickable ? st.pick : ''} ${thinking ? st.thinking : ''}`}
@@ -472,7 +488,7 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
               </>
             ) : (
               <>
-                {t.group !== undefined && <span className={st.bar} style={{ background: MUTED[t.group] }} />}
+                <ZoneCap i={i} h={narrow ? 15 : 10} />
                 <TileIcon i={i} size={t.kind === 'card' ? tf.card : tf.icon} />
                 <span className={`${st.name} mt-0.5`} style={{ fontSize: tf.name }}>{t.name}</span>
                 {t.price && !o && <span className={st.price} style={{ fontSize: tf.price }}><Coin size={narrow ? 15 : 12} />{won(t.price)}</span>}
@@ -610,6 +626,12 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
         ['판 끝 ①', `누군가 ${lapGoal(s)}바퀴 들어오면 (최고 ${top}/${lapGoal(s)})`],
         ['판 끝 ②', `파산 ${bustGoal(s)}명 (${bustCount(s)}/${bustGoal(s)})`],
         ['우승', '총자산 1등'],
+        ['구역', (
+          <span key="z" className="inline-flex items-center gap-1">
+            {ZONE.map((z, k) => <span key={k} className="inline-block h-[9px] w-[18px] rounded-[2px]" style={{ background: z.cap }} />)}
+            <span className="ml-0.5">갈수록 비쌈</span>
+          </span>
+        )],
       ] as const).map(([k, v]) => (
         <div key={k} className={`${st.row} flex items-center justify-between gap-2 py-1.5 text-[13px]`}>
           <span className="shrink-0 font-bold text-[#566173]">{k}</span><span className="min-w-0 break-keep text-right font-black text-[#19243B]">{v}</span>
