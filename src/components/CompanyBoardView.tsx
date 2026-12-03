@@ -6,8 +6,8 @@
 // · 땅 주인은 칸을 그 사람 색으로 칠한다(글자로 안 씀)
 // 규칙·상태는 lib/companyBoard.ts.
 
-import { useEffect, useRef, useState } from 'react'
-import { restWhy, INVEST_STEPS, MAX_LEVEL, N_TILES, TILES, TRIP, assetParts, assets, bustCount, bustGoal, canAct, current, feeAt, investRoom, lapGoal, monopoly, newFx, payHistory, tierOf, tollOf, tollStats, type Action, type BoardState, type Fx, type LogLine, type Pay } from '@/lib/companyBoard'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { restWhy, SALARY, INVEST_STEPS, MAX_LEVEL, N_TILES, TILES, TRIP, assetParts, assets, bustCount, bustGoal, canAct, current, feeAt, investRoom, lapGoal, monopoly, newFx, payHistory, tierOf, tollOf, tollStats, type Action, type BoardState, type Fx, type LogLine, type Pay } from '@/lib/companyBoard'
 import { BuildingMark, Coin, CornerIcon, DieFace, DieGlyph, TileIcon, Trophy } from '@/components/companyBoard/BoardArt'
 import { Critter, CritterBadge, critterAt, critterOf, slotOf, type CritterInfo } from '@/components/companyBoard/Critter'
 import st from '@/components/companyBoard/board.module.css'
@@ -50,6 +50,7 @@ const MUTED = ['#D2A24C', '#C0615A', '#6E9E7E', '#5E7FB0', '#C47A98', '#5A9C96',
 type RestFx = Extract<Fx, { k: 'rest' }>
 type Show = { dice?: [number, number]; card?: { id: string; emoji: string; text: string }; pay?: Pay; say?: string; rest?: RestFx & { by: string | null } }
 const posOf = (st: BoardState) => Object.fromEntries(st.players.map(p => [p.id, p.pos])) as Record<string, number>
+const cashOf = (st: BoardState) => Object.fromEntries(st.players.map(p => [p.id, p.cash])) as Record<string, number>
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
 // 연출 서명 — 키 순서와 무관하게(2026-12-02). 서버(jsonb)는 저장하며 객체 키 순서를 바꾼다 → 예전엔 내 미리보기와 서버 값이 "다른 동작"으로 보여
 // 방금 본 연출을 처음부터 한 번 더 틀었다(사용자 신고 "야근 가면 똑같은 플레이 한 번 더")
@@ -66,6 +67,12 @@ function useFxPlayer(s: BoardState, meId: string) {
   const queue = useRef<{ by: string | null; ev: Fx[] }[]>([])
   const running = useRef(false)
   const shownRef = useRef(shown)
+  // 보이는 현금(2026-12-03) — 연출 중엔 연출 전 값에서 출발해 출근 통과(월급)·통행료 때 바뀌고, 끝나면 실제 값으로.
+  // 예전엔 상태가 오자마자(말이 걷기도 전에) 숫자만 바뀌어 "돈 먹은 게 반영 안 된" 것처럼 보였다
+  const [cash, setCash] = useState<Record<string, number> | null>(null) // null = 연출 중 아님(실제 값 그대로)
+  const cashRef = useRef<Record<string, number> | null>(null)
+  const putCash = (c: Record<string, number> | null) => { cashRef.current = c; setCash(c) }
+  const addCash = (id: string, d: number) => { if (cashRef.current) putCash({ ...cashRef.current, [id]: (cashRef.current[id] ?? 0) + d }) }
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
 
@@ -86,13 +93,18 @@ function useFxPlayer(s: BoardState, meId: string) {
             for (let n = 0; cur !== e.to && n < N_TILES; n++) {
               cur = (cur + (e.how === 'back' ? N_TILES - 1 : 1)) % N_TILES
               setPos(e.id, cur)
+              if (cur === 0 && e.how === 'walk') addCash(e.id, SALARY) // 출근 통과 = 월급
               await wait(e.how === 'back' ? 230 : 150)
             }
             await wait(300)
           }
         }
         else if (e.k === 'card') { setShow({ card: e }); await wait(2600) }
-        else if (e.k === 'pay') { setShow({ pay: e.pay }); await wait(2600) }
+        else if (e.k === 'pay') {
+          const have = Math.max(0, cashRef.current?.[e.pay.from] ?? e.pay.amount)
+          addCash(e.pay.from, -e.pay.amount); addCash(e.pay.to, Math.min(e.pay.amount, have))
+          setShow({ pay: e.pay }); await wait(2600)
+        }
         else if (e.k === 'rest') { setShow({ rest: { ...e, by } }); await wait(2800) }
         else { setShow({ say: e.text }); await wait(1700) }
       }
@@ -101,11 +113,14 @@ function useFxPlayer(s: BoardState, meId: string) {
     setShow({})
     shownRef.current = posOf(latest.current) // 끝나면 실제 자리로 맞춘다
     setShown(shownRef.current)
+    putCash(null) // 돈도 실제 값으로(카드·구입 등 나머지 차이는 여기서 한 번에)
     running.current = false
     setPlaying(false)
   }
 
-  useEffect(() => {
+  // 화면에 그리기 전에(useLayoutEffect) — 새 상태의 돈이 한 번 비쳤다가 연출 전 값으로 돌아가는 깜빡임을 막는다
+  useLayoutEffect(() => {
+    const before = latest.current
     latest.current = s
     const seq = s.fx?.seq ?? 0
     const list = s.fxLog?.length ? s.fxLog : s.fx ? [s.fx] : []
@@ -126,7 +141,7 @@ function useFxPlayer(s: BoardState, meId: string) {
         if (ev.length) { queue.current.push({ by: f.by, ev }); added = true }
       }
       if (added) {
-        if (!running.current) void run()
+        if (!running.current) { putCash(cashOf(before)); void run() }
         return
       }
     }
@@ -138,7 +153,29 @@ function useFxPlayer(s: BoardState, meId: string) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run은 ref만 쓴다
   }, [s])
-  return { shown, show, playing }
+  return { shown, show, playing, cash }
+}
+
+// 돈이 바뀌면 순위표 현금 옆에 +200 / −120 이 잠깐 떠오른다(월급·카드·통행료·구입·투자 모두)
+function useMoneyFloats(shownCash: Record<string, number>) {
+  const prev = useRef(shownCash)
+  const [floats, setFloats] = useState<Record<string, { d: number; k: number }>>({})
+  const seq = useRef(0)
+  useEffect(() => {
+    // 잠깐(0.12초) 그대로인 값만 비교 — 상태가 막 도착해 연출 전 값으로 되돌리는 사이의 순간 값은 세지 않는다
+    const t = setTimeout(() => {
+      const was = prev.current
+      prev.current = shownCash
+      const add: Record<string, { d: number; k: number }> = {}
+      for (const [id, v] of Object.entries(shownCash)) if (id in was && was[id] !== v) add[id] = { d: v - was[id], k: ++seq.current }
+      if (!Object.keys(add).length) return
+      setFloats(f => ({ ...f, ...add }))
+      // 지우는 타이머는 정리하지 않는다 — 1.9초 안에 다른 돈이 또 바뀌어도 앞 숫자는 제때 사라져야 한다(그 k만 지움)
+      setTimeout(() => setFloats(f => Object.fromEntries(Object.entries(f).filter(([id, x]) => add[id]?.k !== x.k))), 1900)
+    }, 120)
+    return () => clearTimeout(t)
+  }, [shownCash])
+  return floats
 }
 
 export type BoardLive = { gameId: number | null; presence: Record<string, { gid: number | null }>; rollingBy: string | null; onRollStart?: () => void }
@@ -158,7 +195,12 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
   busy?: boolean
   live?: BoardLive
 }) {
-  const { shown, show, playing } = useFxPlayer(s, meId)
+  const { shown, show, playing, cash } = useFxPlayer(s, meId)
+  const realCash = cashOf(s)
+  const shownCash = cash ? { ...realCash, ...cash } : realCash
+  const cashKey = JSON.stringify(shownCash)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 값이 같으면 같은 객체(떠오르는 숫자가 매번 다시 뜨지 않게)
+  const floats = useMoneyFloats(useMemo(() => shownCash, [cashKey]))
   const people = playPeople(s.players, people0)
   const crit = people.crit
   // 저장 중에도 다음 선택을 바로 누를 수 있다(저장은 useCompanyBoard 가 차례대로 보냄)
@@ -379,6 +421,34 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
   const inner = CELL * 5 - GAP - 6
   // 휴대폰(판을 많이 줄임): 그림은 작게, 이름·값은 크게 — 줄인 뒤에도 읽히게
   const tf = narrow ? { icon: 26, card: 30, name: 17, price: 15.5 } : { icon: 36, card: 40, name: 13.5, price: 12.5 }
+  // 내 위치 화살표 — 내 화면에만(남의 화면엔 안 나온다). 판 가운데(광장) 쪽에서 내 칸을 가리켜 다른 칸을 가리지 않는다
+  const myArrow = me && !me.out && s.phase !== 'over' ? (() => {
+    const pos = shown[me.id] ?? me.pos
+    const [cx, cy] = cellOf(pos)
+    // 가리키는 방향(광장 → 칸): 아래 줄은 아래로, 위 줄은 위로, 왼쪽 줄은 왼쪽, 오른쪽 줄은 오른쪽, 모서리는 대각선
+    const dx = cx === 0 ? -1 : cx === 6 ? 1 : 0
+    const dy = cy === 0 ? -1 : cy === 6 ? 1 : 0
+    const diag = dx !== 0 && dy !== 0
+    const k = narrow ? 1.45 : 1 // 휴대폰은 판이 줄어드니 크게
+    const tip = 33 * k // 동그라미 가운데 → 화살 끝
+    const reach = (diag ? (CELL / 2) * Math.SQRT2 + 4 : CELL / 2 + 3) + tip // 모서리 칸은 안쪽 꼭짓점 바로 앞에서 멈춘다(옆 칸을 건드리지 않게)
+    const nx = diag ? dx * Math.SQRT1_2 : dx, ny = diag ? dy * Math.SQRT1_2 : dy
+    const x = PAD + cx * CELL + CELL / 2 - nx * reach
+    const y = PAD + cy * CELL + CELL / 2 - ny * reach
+    const deg = (Math.atan2(ny, nx) * 180) / Math.PI - 90 // 그림은 아래(0,1)를 가리킨다
+    return (
+      <div className={st.meArrow} style={{ transform: `translate(${x}px, ${y}px)` }} aria-hidden>
+        {/* 칸을 옮길 때마다 가리키는 쪽으로 세 번 콕콕(그 뒤 멈춤) */}
+        <div key={pos} className={st.meArrowBob} style={{ ['--dx' as string]: `${nx * 6}px`, ['--dy' as string]: `${ny * 6}px` }}>
+          <svg width={44 * k} height={60 * k} viewBox="0 0 44 60" style={{ position: 'absolute', left: -22 * k, top: -22 * k, transform: `rotate(${deg}deg)`, transformOrigin: `${22 * k}px ${22 * k}px` }}>
+            <path d="M8 34 L22 55 L36 34 Z" fill="#C5A064" stroke="#19243B" strokeWidth="2.5" strokeLinejoin="round" />
+            <circle cx="22" cy="22" r="19" fill="#19243B" stroke="#C5A064" strokeWidth="3" />
+          </svg>
+          <span className={st.meArrowText} style={{ fontSize: 17 * k }}>나</span>
+        </div>
+      </div>
+    )
+  })() : null
   const board = (
     <div className={st.frame} style={{ width: BOARD, height: BOARD }}>
       {TILES.map((t, i) => {
@@ -393,8 +463,8 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
         const label = [t.name, t.price ? `값 ${won(t.price)}` : '', tier ? `위험 ${tier.label}` : '', o ? `${people.nameOf(o.id)}의 땅 · 통행료 ${won(fee ?? 0)}` : ''].filter(Boolean).join(' · ')
         return (
           <button key={i} type="button" disabled={!pickable} onClick={() => pickable && onAct({ kind: 'trip', to: i })} title={label} aria-label={label}
-            className={`${st.tile} ${corner ? st.tileCorner : t.kind === 'card' ? st.tileCard : ''} ${pickable ? st.pick : ''} ${thinking ? st.thinking : ''}`}
-            style={{ left: PAD + cx * CELL + GAP / 2, top: PAD + cy * CELL + GAP / 2, width: CELL - GAP, height: CELL - GAP }}>
+            className={`${st.tile} ${corner ? st.tileCorner : t.kind === 'card' ? st.tileCard : ''} ${o ? st.tileOwned : ''} ${pickable ? st.pick : ''} ${thinking ? st.thinking : ''}`}
+            style={{ left: PAD + cx * CELL + GAP / 2, top: PAD + cy * CELL + GAP / 2, width: CELL - GAP, height: CELL - GAP, ...(ownerColor ? { ['--own' as string]: ownerColor } : {}) }}>
             {corner ? (
               <>
                 <CornerIcon i={i} size={42} />
@@ -411,7 +481,6 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
                     {!narrow && <span className="text-[9.5px] font-bold opacity-80">통행</span>}{won(fee)}{o!.lv > 0 ? '★'.repeat(o!.lv) : ''}{(o!.inv ?? 0) > 0 ? '↑' : ''}
                   </span>
                 )}
-                {tier && <span className={st.risk} style={{ background: tier.dot }} />}
                 {o && <span className={st.ownBand} style={{ background: ownerColor! }} />}
                 {o && <span className={st.ownMark} title={`${people.nameOf(o.id)}의 땅`}><CritterBadge info={crit(o.id)} size={narrow ? 28 : 22} /></span>}
               </>
@@ -442,14 +511,14 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
         const y = PAD + cy * CELL + (narrow ? -7 : 2)
         const turn = p.id === cur.id && s.phase !== 'over'
         return (
-          <div key={p.id} className={st.pawn} style={{ transform: `translate(${x}px, ${y}px)`, zIndex: turn ? 33 : p.id === meId ? 32 : 20 + k }}>
-            {p.id === meId && <span className={st.pawnTag}>나</span>}
+          <div key={p.id} className={`${st.pawn} ${p.id === meId ? st.pawnMe : ''}`} style={{ transform: `translate(${x}px, ${y}px)`, zIndex: p.id === meId ? 34 : turn ? 33 : 20 + k }}>
             {/* 칸을 옮길 때마다 살짝 뛰어오름(자리 바뀔 때 한 번, 상시 움직임 없음) */}
             <span key={pos} className={st.hop}><Critter info={crit(p.id)} size={pw} ring={turn} /></span>
             {p.skip > 0 && <span className={st.restBadge} title="다음 차례 쉼">💤</span>}
           </div>
         )
       })}
+      {myArrow}
     </div>
   )
   const boardBox = (
@@ -462,15 +531,15 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
 
   // ── 왼쪽: 플레이어(자산 순 실시간) · 내 자산 · 게임 정보 ──
   const players = (
-    <section className={`${st.panel} order-1 px-3 pb-3 pt-3 min-[1180px]:order-2`}>
-      <h3 className={`${st.panelTitle} px-1 text-[15px]`}>플레이어</h3>
+    <section className={`${st.panel} order-2 px-3 pb-3 pt-3`}>
+      <h3 className={`${st.panelTitle} flex items-center gap-1.5 px-1 text-[15px]`}>실시간 순위<span className="text-[11.5px] font-bold text-[#7D8796]">총자산 순</span></h3>
       <div className={`${st.rule} my-2`} />
       <div className="relative" style={{ height: s.players.length * ROW_H }}>
         {s.players.map(p => {
           const i = rankOrder.indexOf(p.id)
           const lands = Object.values(s.owners).filter(o => o.id === p.id).length
           const turnNow = p.id === cur.id && s.phase !== 'over'
-          const delta = show.pay ? (show.pay.from === p.id ? -show.pay.amount : show.pay.to === p.id ? show.pay.amount : 0) : 0
+          const fl = floats[p.id]
           const where = live ? seen(p.id) : null
           const a = assetParts(s, p.id)
           return (
@@ -493,10 +562,10 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
                   {p.pass > 0 && <span>면제권 {p.pass}</span>}
                 </span>
               </span>
-              {delta !== 0 && <span className={`absolute right-[78px] text-[13px] font-black ${st.pop} ${delta > 0 ? 'text-[#4F7A4C]' : 'text-[#9E3B36]'}`}>{delta > 0 ? '+' : '−'}{won(Math.abs(delta))}</span>}
+              {fl && <span key={fl.k} className={`${st.moneyFloat} absolute right-[76px] rounded-md px-1.5 text-[13px] font-black ${fl.d > 0 ? 'bg-[#E3ECDD] text-[#3F6A3C]' : 'bg-[#F4E1DF] text-[#9E3B36]'}`}>{fl.d > 0 ? '+' : '−'}{won(Math.abs(fl.d))}</span>}
               {p.out ? <span className="w-[72px] shrink-0 text-right text-[14px] font-black text-[#9E3B36]">파산</span> : (
                 <span className="flex w-[72px] shrink-0 flex-col items-end leading-tight" title={`자산 ${won(a.total)} = 현금 ${won(a.cash)} + 장소 ${won(a.land)} + 투자 ${won(a.inv)}`}>
-                  <span className={`${st.price} text-[14.5px]`}><Coin size={13} />{won(a.cash)}</span>
+                  <span key={fl?.k ?? 0} className={`${st.price} ${fl ? (fl.d > 0 ? st.cashUp : st.cashDown) : ''} text-[14.5px]`}><Coin size={13} />{won(shownCash[p.id] ?? a.cash)}</span>
                   <span className="text-[10.5px] font-bold text-[#7D8796]">총 {won(a.total)}</span>
                 </span>
               )}
@@ -510,13 +579,13 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
     const a = assetParts(s, me.id)
     const lands = Object.values(s.owners).filter(o => o.id === me.id).length
     const rows: [string, React.ReactNode][] = [
-      ['보유 코인', <span key="c" className={st.price}><Coin size={13} />{won(a.cash)}</span>],
+      ['보유 코인', <span key="c" className={st.price}><Coin size={13} />{won(shownCash[me.id] ?? a.cash)}</span>],
       ['보유 장소', <span key="l">{lands}곳 · {won(a.land)}</span>],
       ['투자', won(a.inv)],
       ['통행료 면제권', `${me.pass}장`],
     ]
     return (
-      <section className={`${st.panel} order-2 px-3.5 py-3 min-[1180px]:order-3`}>
+      <section className={`${st.panel} order-3 px-3.5 py-3`}>
         <h3 className={`${st.panelTitle} text-[15px]`}>내 자산</h3>
         <div className={`${st.rule} my-2`} />
         {rows.map(([k, v]) => (
@@ -533,23 +602,19 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
   })()
   const top = Math.max(0, ...s.players.filter(p => !p.out).map(p => p.laps))
   const info = (
-    <section className={`${st.panel} order-3 px-3.5 py-3 min-[1180px]:order-1`}>
+    <section className={`${st.panel} order-4 px-3.5 py-3`}>
       <h3 className={`${st.panelTitle} text-[15px]`}>게임 정보</h3>
       <div className={`${st.rule} my-2`} />
       {([
         ['참여 인원', `${s.players.length}명`],
-        ['판 끝 ①', `${lapGoal(s)}바퀴 먼저 (${top}/${lapGoal(s)})`],
+        ['판 끝 ①', `누군가 ${lapGoal(s)}바퀴 들어오면 (최고 ${top}/${lapGoal(s)})`],
         ['판 끝 ②', `파산 ${bustGoal(s)}명 (${bustCount(s)}/${bustGoal(s)})`],
         ['우승', '총자산 1등'],
       ] as const).map(([k, v]) => (
         <div key={k} className={`${st.row} flex items-center justify-between gap-2 py-1.5 text-[13px]`}>
-          <span className="shrink-0 font-bold text-[#566173]">{k}</span><span className="truncate font-black text-[#19243B]">{v}</span>
+          <span className="shrink-0 font-bold text-[#566173]">{k}</span><span className="min-w-0 break-keep text-right font-black text-[#19243B]">{v}</span>
         </div>
       ))}
-      <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] font-bold text-[#566173]">
-        <span>위험도</span>
-        {TIER.map(t => <span key={t.label} className="flex items-center gap-1"><span className={st.legendDot} style={{ background: t.dot }} />{t.label}</span>)}
-      </div>
     </section>
   )
 
@@ -560,14 +625,15 @@ export default function CompanyBoardView({ s, meId, people: people0, onAct, onNe
         {narrow && <div className={`${st.panel} relative flex min-h-[210px] w-full items-center justify-center overflow-hidden px-2 py-3`}>{stage}</div>}
         {boardBox}
       </div>
-      <aside className="order-2 flex min-w-0 flex-col gap-3 min-[1180px]:order-1">
-        {players}
+      {/* 휴대폰(1단): 칸들이 바로 격자에 들어가 판 → 순위 → 내 자산 → 게임 정보 → 로그 순. 넓은 화면: 왼쪽(내 자산·정보) · 판 · 오른쪽(순위·로그) */}
+      <aside className="contents min-[1180px]:order-1 min-[1180px]:flex min-[1180px]:min-w-0 min-[1180px]:flex-col min-[1180px]:gap-3">
         {myAssets}
         {info}
       </aside>
-      <aside className="order-3 flex min-w-0 flex-col gap-3">
-        <GameLog s={s} people={people} meId={meId} />
-        <TollHistory s={s} people={people} meId={meId} />
+      <aside className="contents min-[1180px]:order-3 min-[1180px]:flex min-[1180px]:min-w-0 min-[1180px]:flex-col min-[1180px]:gap-3">
+        {players}
+        <div className="order-5 min-w-0"><GameLog s={s} people={people} meId={meId} /></div>
+        <div className="order-6 min-w-0"><TollHistory s={s} people={people} meId={meId} /></div>
       </aside>
     </div>
   )
